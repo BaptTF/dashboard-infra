@@ -121,6 +121,27 @@ export function barDomain(
   return { xMin, xMax, yMax }
 }
 
+/**
+ * Tallest visible stacked column that overlaps [from, to]. Used to rescale the
+ * Y axis to the zoomed window; a column cut by the window edge still counts.
+ */
+export function barYMaxInRange(
+  series: { name: string; points: StackedBarPoint[] }[],
+  hidden: ReadonlySet<string>,
+  from: number,
+  to: number,
+): number {
+  let yMax = 0
+  for (const entry of series) {
+    if (hidden.has(entry.name)) continue
+    for (const point of entry.points) {
+      if (point.end <= from || point.start >= to) continue
+      yMax = Math.max(yMax, point.base + point.y)
+    }
+  }
+  return yMax
+}
+
 export interface BarHit {
   x: number
   parts: { name: string; y: number }[]

@@ -3,6 +3,7 @@ import {
   barDomain,
   barSpan,
   barUnderPointer,
+  barYMaxInRange,
   fillGaps,
   hasIsolatedPoint,
   seriesHasValue,
@@ -130,6 +131,29 @@ describe('stacked cost bars', () => {
       xMax: Date.UTC(2026, 10, 2),
       yMax: 10,
     })
+  })
+
+  it('rescales the Y max to the columns inside the zoom window', () => {
+    const stacked = stackBars(
+      [
+        {
+          name: 'bedrock',
+          points: [
+            { x: 0, y: 50 },
+            { x: hour * 2, y: 3 },
+            { x: hour * 4, y: 1 },
+          ],
+        },
+        { name: 'opencode-go', points: [{ x: hour * 2, y: 2 }] },
+      ],
+      new Set(),
+      hour,
+    )
+    expect(barYMaxInRange(stacked, new Set(), 0, hour * 5)).toBe(50)
+    expect(barYMaxInRange(stacked, new Set(), hour, hour * 5)).toBe(5)
+    expect(barYMaxInRange(stacked, new Set(['opencode-go']), hour, hour * 5)).toBe(3)
+    expect(barYMaxInRange(stacked, new Set(), hour * 4.5, hour * 5)).toBe(1)
+    expect(barYMaxInRange(stacked, new Set(), hour * 6, hour * 7)).toBe(0)
   })
 
   it('keeps the day column under the pointer unless the cursor is inside the hour', () => {

@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   barDomain,
   barUnderPointer,
+  barYMaxInRange,
   fillGaps,
   hasIsolatedPoint,
   seriesHasValue,
@@ -268,6 +269,18 @@ export function Chart({
     const hidden = new Set(hiddenSeries)
     const stackedBars = variant === 'bar' ? stackBars(series, hidden, stepMs) : null
     const domain = stackedBars ? barDomain(stackedBars, hidden) : null
+    // Stacked bars set their own Y max, so ECharts cannot rescale it on zoom.
+    const barYMax = (start: number, end: number) => {
+      if (!stackedBars || !domain) return yMax
+      const span = domain.xMax - domain.xMin
+      const top = barYMaxInRange(
+        stackedBars,
+        hidden,
+        domain.xMin + (span * start) / 100,
+        domain.xMin + (span * end) / 100,
+      )
+      return (top > 0 ? top : domain.yMax) * 1.05
+    }
     const pointer = { x: Number.NaN, y: Number.NaN }
     const onPointer = (event: { offsetX?: number; offsetY?: number }) => {
       if (typeof event.offsetX === 'number' && typeof event.offsetY === 'number') {
@@ -430,9 +443,12 @@ export function Chart({
         },
       },
       dataZoom: [
-        { type: 'inside', throttle: 60 },
+        // Bars are clipped to the grid, so a column cut by the window edge
+        // stays drawn instead of vanishing when its sample timestamp leaves it.
+        { type: 'inside', throttle: 60, filterMode: variant === 'bar' ? 'none' : undefined },
         {
           type: 'slider',
+          filterMode: variant === 'bar' ? 'none' : undefined,
           height: 16,
           bottom: 4,
           borderColor: colors.grid,
@@ -470,12 +486,14 @@ export function Chart({
       yAxis: {
         type: 'value',
         min: 0,
-        max: domain ? domain.yMax * 1.05 : yMax,
+        max: barYMax(restore?.start ?? 0, restore?.end ?? 100),
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
           color: colors.muted,
           fontSize: 10,
+          // The bar max is 5 % above the tallest column; its label would sit on top of the last round tick.
+          showMaxLabel: domain ? false : undefined,
           formatter: (value: number) => formatValue(value, unit),
         },
         splitLine: { lineStyle: { color: colors.grid, type: 'dashed' } },
@@ -562,11 +580,16 @@ export function Chart({
 
     const onZoom = (event: unknown) => {
       if (typeof event !== 'object' || event === null) return
-      const start = (event as { start?: unknown }).start
-      const end = (event as { end?: unknown }).end
+      // The slider sends start/end; wheel and pinch zoom send them in a batch.
+      const batch = (event as { batch?: unknown }).batch
+      const payload = (Array.isArray(batch) ? batch[0] : event) as
+        { start?: unknown; end?: unknown } | undefined
+      const start = payload?.start
+      const end = payload?.end
       if (typeof start !== 'number' || typeof end !== 'number') return
       zoomState.current = { key: dataKey, start, end }
       if (container.current) container.current.dataset.zoom = `${start},${end}`
+      if (stackedBars) instance.setOption({ yAxis: { max: barYMax(start, end) } })
     }
     instance.on('datazoom', onZoom)
 
