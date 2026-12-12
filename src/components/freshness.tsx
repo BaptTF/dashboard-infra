@@ -1,4 +1,3 @@
-import { CircleAlert, CircleCheck, CircleHelp } from 'lucide-react'
 import {
   createContext,
   useCallback,
@@ -120,7 +119,6 @@ export function FreshnessBadge({
       : partial || value.stale
         ? 'warning'
         : 'success'
-  const Icon = neutral ? CircleHelp : failed || partial || value.stale ? CircleAlert : CircleCheck
   const since = hasCollection ? relativeSince(value.lastSuccessAt!, now) : null
   const clockAhead = since === 'horloge source en avance'
   const unknownSince = 'aucun succès connu'
@@ -159,11 +157,9 @@ export function FreshnessBadge({
   return (
     <span
       className={cn(
-        'inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium',
-        tone === 'success' && 'border-success/25 bg-success/10 text-success',
-        tone === 'warning' && 'border-warning/30 bg-warning/10 text-warning',
-        tone === 'danger' && 'border-danger/30 bg-danger/10 text-danger',
-        tone === 'neutral' && 'border-border bg-muted/60 text-muted-foreground',
+        'text-muted-foreground inline-flex h-8 items-center gap-2 px-1 text-[11px] font-medium sm:text-[13px]',
+        tone === 'warning' && 'text-warning',
+        tone === 'danger' && 'text-danger',
         className,
       )}
       title={
@@ -177,7 +173,16 @@ export function FreshnessBadge({
       }
       aria-live="polite"
     >
-      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span
+        className={cn(
+          'size-[7px] shrink-0 rounded-full ring-4',
+          tone === 'success' && 'bg-normal ring-normal/10',
+          tone === 'warning' && 'bg-watch ring-watch/10',
+          tone === 'danger' && 'bg-critical ring-critical/10',
+          tone === 'neutral' && 'bg-unknown ring-unknown/10',
+        )}
+        aria-hidden="true"
+      />
       <span suppressHydrationWarning className={compact ? 'sr-only sm:not-sr-only' : undefined}>
         {label}
       </span>

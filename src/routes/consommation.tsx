@@ -94,17 +94,17 @@ function ConsumptionPage() {
 
   return (
     <DashboardPage
-      eyebrow="Dépenses & tokens"
       title="Consommation"
-      description="Coût, tokens et cache par clé ou par fournisseur, puis par modèle. Les compteurs Bifrost couvrent toutes les clés, y compris Hermes ; la vue Hermes par personne est une source distincte, jamais ajoutée."
+      badge={
+        report?.mockMode ? (
+          <Badge variant="muted">
+            <FlaskConical aria-hidden="true" />
+            Démo
+          </Badge>
+        ) : null
+      }
       actions={
         <>
-          {report?.mockMode ? (
-            <Badge variant="info">
-              <FlaskConical aria-hidden="true" />
-              Mode démonstration
-            </Badge>
-          ) : null}
           <TimeRangePicker
             param="window"
             value={search.window}
@@ -185,33 +185,44 @@ function ConsumptionPage() {
 
           return (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground text-xs font-medium">Source</span>
-                <TimeRangePicker
-                  param="source"
-                  value={search.source}
-                  options={sourceOptions}
-                  label="Source de consommation"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-1 items-center justify-between gap-2 sm:flex-none sm:gap-3">
+                  <span className="text-muted-foreground text-[13px] font-medium">Source</span>
+                  <TimeRangePicker
+                    param="source"
+                    value={search.source}
+                    options={sourceOptions}
+                    label="Source de consommation"
+                    size="sm"
+                    className="bg-secondary"
+                  />
+                </div>
+                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:gap-3">
+                  <span className="text-muted-foreground text-[13px] font-medium">
+                    Regroupement
+                  </span>
+                  <TimeRangePicker
+                    param="group"
+                    value={search.group}
+                    options={groupOptions}
+                    label="Regroupement de la courbe et des tableaux"
+                    history="replace"
+                    size="sm"
+                    className="bg-secondary"
+                  />
+                </div>
               </div>
 
               <SpendSummary report={data} source={search.source} />
 
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground text-xs font-medium">Regroupement</span>
-                <TimeRangePicker
-                  param="group"
-                  value={search.group}
-                  options={groupOptions}
-                  label="Regroupement de la courbe et des tableaux"
-                  history="replace"
+              {includesBifrost(search.source) ? (
+                <SpendHistoryPanel
+                  query={historyQuery}
+                  windowLabel={data.windowLabel}
+                  onlyKeys={selectedKey ? [selectedKey] : undefined}
+                  grouping={search.group}
                 />
-                <span className="text-muted-foreground text-xs">
-                  {search.group === 'provider'
-                    ? 'La courbe Bifrost suit les fournisseurs. Les cartes restent par clé.'
-                    : 'La courbe Bifrost suit les clés. Les cartes restent par clé.'}
-                </span>
-              </div>
+              ) : null}
 
               {filteredHasData ? (
                 <>
@@ -225,7 +236,7 @@ function ConsumptionPage() {
                   {!hermesAllTime && includesAgent(search.source, 'leo') ? (
                     <HermesTable
                       title="Hermes Léo · personnes Telegram"
-                      description="Vue Hermes par personne, source distincte des compteurs Bifrost (noms de modèles et périmètre peuvent différer, ex. claude-opus-5-5) ; jamais ajoutée. Cron, API et TUI sont repliés sur la ligne hors Telegram."
+                      description="Cron, API et TUI figurent dans « Hors Telegram »."
                       users={data.leo}
                       other={data.leoOther}
                       otherLabel="Hors Telegram"
@@ -236,7 +247,7 @@ function ConsumptionPage() {
                   {!hermesAllTime && includesAgent(search.source, 'lea') ? (
                     <HermesTable
                       title="Hermes Léa · Telegram et OpenClaw"
-                      description="Vue Hermes par personne, source distincte des compteurs Bifrost (noms de modèles et périmètre peuvent différer, ex. claude-opus-5-5) ; jamais ajoutée. Historique OpenClaw compté aux dates des transcriptions ; cron et reste repliés sur la ligne hors Telegram."
+                      description="OpenClaw est compté à la date des transcriptions."
                       users={data.lea}
                       other={data.leaOther}
                       otherLabel="Hors Telegram"
@@ -268,15 +279,6 @@ function ConsumptionPage() {
                   icon={Database}
                 />
               )}
-
-              {includesBifrost(search.source) ? (
-                <SpendHistoryPanel
-                  query={historyQuery}
-                  windowLabel={data.windowLabel}
-                  onlyKeys={selectedKey ? [selectedKey] : undefined}
-                  grouping={search.group}
-                />
-              ) : null}
 
               <SourceNotes />
             </div>

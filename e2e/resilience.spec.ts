@@ -4,6 +4,7 @@ import { gotoHydrated } from './utils'
 test('a total refresh failure keeps the previous data and says so', async ({ page }) => {
   await gotoHydrated(page, '/?window=monthly&history=1m')
   await expect(page.getByText('Maillon faible')).toBeVisible()
+  await page.getByRole('button', { name: 'Détails · OpenCode · main' }).click()
   await expect(page.getByText('main-01', { exact: true }).first()).toBeVisible()
   // Idle live region never claims success.
   await expect(page.getByText('Données à jour')).toHaveCount(0)

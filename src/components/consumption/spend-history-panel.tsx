@@ -123,14 +123,10 @@ export function SpendHistoryPanel({
           Courbe de coût Bifrost (UTC)
         </span>
       }
-      description={
-        byProvider
-          ? `Barres empilées par fournisseur Bifrost : les clés d'un même fournisseur sont additionnées. ${scope ? `Clé ${scope}. ` : ''}Coûts reconstruits depuis les compteurs Bifrost, backfill inclus. La hauteur de la colonne est le coût du créneau, chaque couleur est la part du fournisseur. Masquer un fournisseur retire sa part et recale l’axe. Totaux identiques à la somme des points. ${detailLabel}. ${windowLabel}.`
-          : `Barres empilées par clé Bifrost. ${scope ? `Clé ${scope}. ` : ''}Coûts reconstruits depuis les compteurs Bifrost, backfill inclus. La hauteur de la colonne est le coût du créneau, chaque couleur est la part de la clé. Masquer une clé retire sa part et recale l’axe. Totaux identiques à la somme des points. ${detailLabel}. ${windowLabel}.`
-      }
+      description={`Barres empilées par ${noun} Bifrost · ${scope ? `${scope} · ` : ''}${unitLabel} · ${windowLabel}`}
       actions={
         lines.length > 0 ? (
-          <span className="text-muted-foreground text-[11px]">
+          <span className="text-muted-foreground tnum text-xs font-medium">
             Total courbe : {formatCurrency(curveTotal)} · {lines.length} {noun}
             {lines.length > 1 ? 's' : ''}
           </span>
@@ -179,15 +175,21 @@ export function SpendHistoryPanel({
           icon={ChartColumnStacked}
         />
       ) : data ? (
-        <div className="space-y-3">
+        <div>
           <Chart
             series={chartSeries}
             unit="currency"
             ariaLabel={`Coût Bifrost ${scope ? `pour ${scope} ` : ''}par ${unitLabel}, barres empilées par ${noun}, pour ${windowLabel}`}
             description={`Barres empilées des coûts Bifrost par ${unitLabel}, par ${noun}. La hauteur d'une colonne est le coût du créneau. ${detailLabel}. Totaux identiques à la somme des points.`}
-            height={330}
+            height={290}
             xLabelMode={fine ? 'utc-time' : 'utc-day'}
-            table={table}
+            table={{
+              ...table,
+              summaryHint:
+                firstSample && lastSample
+                  ? `${formatUtcDate(firstSample)} – ${formatUtcDate(lastSample)}`
+                  : undefined,
+            }}
             stepSeconds={chartStepSeconds}
             variant="bar"
             dataKey={`bifrost-${data.window}-${data.granularity}${byProvider ? '-provider' : ''}${onlyKeys?.length ? `-${onlyKeys.join('-')}` : ''}`}
@@ -199,35 +201,44 @@ export function SpendHistoryPanel({
               1 mesure isolée ; le point reste affiché tel quel.
             </p>
           ) : null}
-          <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-            <span>
-              Première mesure UTC :{' '}
-              <strong className="text-foreground font-medium">
-                {firstSample
-                  ? fine
-                    ? formatUtcDayTime(firstSample)
-                    : formatUtcDate(firstSample)
-                  : 'inconnue'}
-              </strong>
-            </span>
-            <span>
-              Dernière mesure UTC :{' '}
-              <strong className="text-foreground font-medium">
-                {lastSample
-                  ? fine
-                    ? formatUtcDayTime(lastSample)
-                    : formatUtcDate(lastSample)
-                  : 'inconnue'}
-              </strong>
-            </span>
-            <span>
-              {data.window === 'all'
-                ? 'Depuis le début (recherche limitée à 2 ans)'
-                : `Période sélectionnée (Paris) : depuis le ${formatParisDateTime(data.from)}`}
-            </span>
-            <span>Source UTC · backfill journalier daté au jour consommé.</span>
-            <span>Le jour UTC à cheval sur le début de période est exclu du backfill.</span>
-          </div>
+          <details className="text-muted-foreground text-xs">
+            <summary className="hover:text-foreground inline-flex min-h-8 items-center gap-1.5 font-medium">
+              Méthode de calcul
+            </summary>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                Coûts reconstruits depuis les compteurs Bifrost, backfill inclus ; totaux identiques
+                à la somme des points.
+              </span>
+              <span>
+                Première mesure UTC :{' '}
+                <strong className="text-foreground font-medium">
+                  {firstSample
+                    ? fine
+                      ? formatUtcDayTime(firstSample)
+                      : formatUtcDate(firstSample)
+                    : 'inconnue'}
+                </strong>
+              </span>
+              <span>
+                Dernière mesure UTC :{' '}
+                <strong className="text-foreground font-medium">
+                  {lastSample
+                    ? fine
+                      ? formatUtcDayTime(lastSample)
+                      : formatUtcDate(lastSample)
+                    : 'inconnue'}
+                </strong>
+              </span>
+              <span>
+                {data.window === 'all'
+                  ? 'Depuis le début (recherche limitée à 2 ans)'
+                  : `Période sélectionnée (Paris) : depuis le ${formatParisDateTime(data.from)}`}
+              </span>
+              <span>Source UTC · backfill journalier daté au jour consommé.</span>
+              <span>Le jour UTC à cheval sur le début de période est exclu du backfill.</span>
+            </div>
+          </details>
         </div>
       ) : null}
     </Panel>

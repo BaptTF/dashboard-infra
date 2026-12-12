@@ -2,6 +2,7 @@ import type {
   AcuCycle,
   AcuUsage,
   CollectionStatus,
+  CreditBalance,
   KeyWeight,
   QuotaWindow,
   Severity,
@@ -10,7 +11,7 @@ import type {
   SubscriptionsOverview,
 } from './types'
 
-export type ProviderSlug = 'opencode' | 'cursor' | 'devin' | 'other'
+export type ProviderSlug = 'opencode' | 'cursor' | 'devin' | 'vercel' | 'other'
 
 export interface ProviderMeta {
   slug: ProviderSlug
@@ -38,6 +39,12 @@ const PROVIDER_META: Record<ProviderSlug, ProviderMeta> = {
     description: 'Quotas disponibles selon l’API (hebdomadaire actuellement), consommation ACU',
     accent: 'var(--chart-3)',
   },
+  vercel: {
+    slug: 'vercel',
+    name: 'Vercel',
+    description: 'Solde AI Gateway et Token Pass, au niveau de l’équipe',
+    accent: 'var(--chart-5)',
+  },
   other: {
     slug: 'other',
     name: 'Autres fournisseurs',
@@ -46,7 +53,13 @@ const PROVIDER_META: Record<ProviderSlug, ProviderMeta> = {
   },
 }
 
-export const PROVIDER_ORDER: readonly ProviderSlug[] = ['opencode', 'cursor', 'devin', 'other']
+export const PROVIDER_ORDER: readonly ProviderSlug[] = [
+  'opencode',
+  'cursor',
+  'devin',
+  'vercel',
+  'other',
+]
 
 export function normalizeProvider(raw: string | null | undefined): ProviderSlug {
   const value = (raw ?? '').trim().toLowerCase()
@@ -55,6 +68,7 @@ export function normalizeProvider(raw: string | null | undefined): ProviderSlug 
   }
   if (value === 'cursor' || value.startsWith('cursor-')) return 'cursor'
   if (value === 'devin' || value === 'codeium' || value.startsWith('devin-')) return 'devin'
+  if (value === 'vercel' || value.startsWith('vercel-')) return 'vercel'
   return 'other'
 }
 
@@ -91,6 +105,10 @@ const DEVIN_SUBSCRIPTION_LABELS: Record<string, string> = {
   r: 'R',
 }
 
+const VERCEL_SUBSCRIPTION_LABELS: Record<string, string> = {
+  team: 'Équipe',
+}
+
 /**
  * Display-only humanisation of the labels currently published by the exporter.
  * Raw Prometheus labels are never rewritten: an unknown subscription is shown
@@ -113,6 +131,9 @@ export function subscriptionDisplayName(
     if (trimmed.toLowerCase() === 'default') return 'Compte principal'
     return DEVIN_SUBSCRIPTION_LABELS[trimmed.toLowerCase()] ?? trimmed
   }
+  if (slug === 'vercel') {
+    return VERCEL_SUBSCRIPTION_LABELS[trimmed.toLowerCase()] ?? trimmed
+  }
   return trimmed
 }
 
@@ -126,7 +147,9 @@ export function subscriptionJoinKey(
   provider: string | null | undefined,
   subscription: string | null | undefined,
 ): string {
-  return `${normalizeProvider(provider)}\u0000${(subscription ?? '').trim().toLocaleLowerCase('fr')}`
+  const slug = normalizeProvider(provider)
+  const name = slug === 'other' ? (provider ?? '').trim().toLowerCase() : slug
+  return JSON.stringify([name, (subscription ?? '').trim().toLocaleLowerCase('fr')])
 }
 
 export interface ProviderGroup {
@@ -136,6 +159,7 @@ export interface ProviderGroup {
   subscriptions: ProviderSubscription[]
   spendBuckets: SpendBucket[]
   acu: AcuUsage[]
+  credits: CreditBalance[]
   weights: KeyWeight[]
   /** Aggregated worst status of the group; never just the first subscription. */
   collection: CollectionStatus | null
@@ -144,12 +168,14 @@ export interface ProviderGroup {
 export interface ProviderSubscription {
   provider: string
   subscription: string
+  endsAt: string | null
   monthlyCostUsd: number | null
   quotas: SubscriptionQuota[]
   weights: KeyWeight[]
   spendBuckets: SpendBucket[]
   acu: AcuUsage[]
   acuCycle: AcuCycle | null
+  credits: CreditBalance[]
   /** Collection health of this exact subscription, joined by normalized labels. */
   collection: CollectionStatus | null
 }
@@ -168,6 +194,7 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
         subscriptions: [],
         spendBuckets: [],
         acu: [],
+        credits: [],
         weights: [],
         collection: null,
       }
@@ -191,12 +218,14 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
       subscription = {
         provider: rawProvider || 'inconnu',
         subscription: rawSubscription || 'Abonnement inconnu',
+        endsAt: overview.endDates[key] ?? null,
         monthlyCostUsd: null,
         quotas: [],
         weights: [],
         spendBuckets: [],
         acu: [],
         acuCycle: null,
+        credits: [],
         collection: null,
       }
       subscriptions.set(key, subscription)
@@ -225,6 +254,11 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
     const subscription = ensureSubscription(cycle.provider, cycle.subscription)
     subscription.acuCycle = cycle
   }
+  for (const credit of overview.credits) {
+    const subscription = ensureSubscription(credit.provider, credit.subscription)
+    subscription.credits.push(credit)
+    ensure(credit.provider).credits.push(credit)
+  }
   for (const weight of overview.weights) {
     const subscription = ensureSubscription(weight.provider, weight.subscription)
     subscription.weights.push(weight)
@@ -247,6 +281,7 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
       group.subscriptions.length > 0 ||
       group.spendBuckets.length > 0 ||
       group.acu.length > 0 ||
+      group.credits.length > 0 ||
       group.weights.length > 0 ||
       group.collection != null,
   )
@@ -261,6 +296,10 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
           a.quota.localeCompare(b.quota, 'fr'),
       )
       subscription.weights.sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key, 'fr'))
+      subscription.credits.sort(
+        (a, b) =>
+          creditKindRank(a.kind) - creditKindRank(b.kind) || a.kind.localeCompare(b.kind, 'fr'),
+      )
     }
     group.weights.sort((a, b) => b.weight - a.weight || a.key.localeCompare(b.key, 'fr'))
     group.spendBuckets.sort((a, b) => b.spendUsd - a.spendUsd)
@@ -273,6 +312,13 @@ export const QUOTA_WINDOW_ORDER: readonly QuotaWindow[] = ['monthly', 'weekly', 
 
 /** Business order inside one window: total, then its breakdown, then extras. */
 const QUOTA_ORDER = ['total', 'included', 'api', 'on_demand', 'grok'] as const
+
+const CREDIT_KIND_ORDER = ['credits', 'token_pass'] as const
+
+function creditKindRank(kind: string): number {
+  const index = CREDIT_KIND_ORDER.indexOf(kind as (typeof CREDIT_KIND_ORDER)[number])
+  return index === -1 ? CREDIT_KIND_ORDER.length : index
+}
 
 function quotaOrder(quota: string): number {
   const index = QUOTA_ORDER.indexOf(quota as (typeof QUOTA_ORDER)[number])

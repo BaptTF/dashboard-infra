@@ -5,6 +5,7 @@ import {
   assembleSources,
   buildBillingQueries,
 } from './billing'
+import { subscriptionEnds } from './subscription-ends.server'
 import type { PrometheusClient, PrometheusConfig } from './prometheus.server'
 import type { BillingReport } from './types'
 
@@ -26,6 +27,7 @@ export async function fetchBillingReport(
   client: PrometheusClient | null,
   config: PrometheusConfig,
   now = new Date(),
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<BillingReport> {
   const base = {
     configured: config.configured,
@@ -39,6 +41,7 @@ export async function fetchBillingReport(
   if (!client) return base
   const queries = buildBillingQueries()
   try {
+    const endsAt = subscriptionEnds(now, env)
     const [charges, monthly, fx, success, partial, lastSuccess] = await Promise.all([
       client.query(queries.charge),
       client.query(queries.monthly),
@@ -49,10 +52,17 @@ export async function fetchBillingReport(
     ])
     return {
       ...base,
-      charges: assembleCharges(charges),
-      monthly: assembleMonthly(monthly),
+      charges: assembleCharges(charges).map((row) =>
+        endsAt(row.provider, row.account) ? { ...row, recurring: true } : row,
+      ),
+      monthly: assembleMonthly(monthly).flatMap((row) => {
+        const end = endsAt(row.provider, row.account)
+        return end === 'disabled' ? [] : [{ ...row, endsAt: end }]
+      }),
       rates: assembleRates(fx),
-      sources: assembleSources(success, partial, lastSuccess, now, billingStaleSeconds()),
+      sources: assembleSources(success, partial, lastSuccess, now, billingStaleSeconds(env)).filter(
+        (row) => endsAt(row.provider, row.account) !== 'disabled',
+      ),
     }
   } catch (error) {
     return { ...base, error: errorMessage(error) }

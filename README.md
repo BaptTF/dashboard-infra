@@ -2,12 +2,13 @@
 
 Tableau de bord de monitoring des **abonnements IA** et de la **consommation Bifrost / Hermes**, alimenté par Prometheus en lecture seule.
 
-Deux vues, une même source serveur :
+Trois vues, une même source serveur :
 
 | Route                              | Contenu                                                                                                                                                                                          |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/` — **Abonnements**              | Maillon faible, jours à sec, quotas OpenCode / Cursor / Devin, prix connu sur la carte du fournisseur, poids dans la carte OpenCode, collecte par abonnement et historique des quotas.           |
+| `/` — **Abonnements**              | Historique et état des quotas, comptes à surveiller, poids Bifrost, crédits Vercel et détails par abonnement.                                                                                    |
 | `/consommation` — **Consommation** | Quatre indicateurs utiles (coût et tokens Bifrost, cache, sessions Hermes), drill-down personne → fournisseur → modèle, filtre de source cohérent et courbe de coût avec granularité adaptative. |
+| `/facturation` — **Facturation**   | Tarifs mensuels et annuels, achats ponctuels et factures par fournisseur, avec totaux par devise.                                                                                                |
 
 L'interface est en français, les heures et fenêtres calendaires sont en **Europe/Paris**. Thème clair, sombre ou système, avec bascule manuelle persistée. Aucune donnée de production n'est versionnée dans ce dépôt public : le mock et les fixtures sont entièrement anonymisés.
 
@@ -74,11 +75,14 @@ Le mock sert `/api/v1/query`, `/api/v1/query_range`, `/-/ready` et `/healthz`. I
 | `APP_VERSION`              | `dev`                   | Version affichée par les healthchecks et les labels OCI.                                                                                          |
 | `COLLECTION_STALE_SECONDS` | `900`                   | Seuil de fraîcheur de `ai_usage_collection_last_success_timestamp_seconds`.                                                                       |
 | `WEIGHT_STALE_SECONDS`     | `600`                   | Seuil de fraîcheur du sidecar de poids.                                                                                                           |
+| `SUBSCRIPTION_ENDS`        | `{}`                    | Par fournisseur et compte : `disabled` ou date ISO 8601 avec fuseau, par exemple `{"demo":{"ancien":"disabled","essai":"2027-06-17T16:20:00Z"}}`. |
 | `MOCK_PROMETHEUS_URL`      | `http://127.0.0.1:9090` | Cible du mock en développement/test.                                                                                                              |
 | `MOCK_PROMETHEUS=1`        | —                       | Force le mock hors développement (tests locaux uniquement).                                                                                       |
 | `MOCK_SCENARIO`            | `nominal`               | Scénario du mock.                                                                                                                                 |
 
 Aucun secret n'est requis par cette application. `PROMETHEUS_URL` est une configuration serveur ; les fonctions serveur appliquent `Cache-Control: private, no-store`.
+
+À l’échéance, les prochains relevés du dashboard excluent le compte des quotas, de leur historique, de la collecte, des poids et des tarifs en cours. Les factures restent dans le registre. Ce réglage ne révoque pas la clé chez le fournisseur et ne modifie pas le routage Bifrost.
 
 ## Contrat Prometheus
 
@@ -102,6 +106,9 @@ max without (prometheus_replica, instance, pod, endpoint, service, namespace, co
 | `ai_usage_acu_consumed{product}`                                    | Consommation ACU Devin par produit.                                                      |
 | `ai_usage_acu_cycle_start_timestamp_seconds{provider,subscription}` | Début du cycle ACU Devin.                                                                |
 | `ai_usage_acu_cycle_reset_timestamp_seconds{provider,subscription}` | **Reset ACU** affiché tel quel.                                                          |
+| `ai_usage_credit_balance_usd{kind}`                                 | Solde par type de crédit.                                                                |
+| `ai_usage_credit_used_usd{kind}`                                    | Cumul consommé, si disponible.                                                           |
+| `ai_usage_credit_reset_timestamp_seconds{kind}`                     | Échéance du crédit.                                                                      |
 | `ai_usage_collection_success`                                       | Succès de collecte (`1`/`0`).                                                            |
 | `ai_usage_collection_partial`                                       | Collecte partielle (`1`/`0`).                                                            |
 | `ai_usage_collection_last_success_timestamp_seconds`                | Dernier succès.                                                                          |

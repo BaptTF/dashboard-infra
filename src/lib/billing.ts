@@ -372,7 +372,9 @@ export function oneTimeCharges(
   const recurring = new Set(monthly.map((row) => `${row.provider}\0${row.account}`))
   return charges.filter(
     (charge) =>
-      !isAnnualProvider(charge.provider) && !recurring.has(`${charge.provider}\0${charge.account}`),
+      !charge.recurring &&
+      !isAnnualProvider(charge.provider) &&
+      !recurring.has(`${charge.provider}\0${charge.account}`),
   )
 }
 

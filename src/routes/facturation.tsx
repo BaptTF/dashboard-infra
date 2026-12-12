@@ -33,7 +33,7 @@ function BillingPage() {
     fetchedAt: report?.fetchedAt,
     lastSuccessAt: latestSuccess(report?.sources ?? []),
     stale: anyStale,
-    failed: failed.length > 0,
+    failed: reportQuery.isError || failed.length > 0,
     partial: partial.length > 0,
     loading: reportQuery.isPending && report === undefined,
     source: 'facturation',
@@ -41,20 +41,16 @@ function BillingPage() {
 
   return (
     <DashboardPage
-      eyebrow="Dépenses"
       title="Facturation"
-      description="Prix du mois, prix de l'année, achats ponctuels, puis toutes les factures. Les libellés sont des rôles, pas des identifiants."
-      actions={
-        <>
-          {report?.mockMode ? (
-            <Badge variant="info">
-              <FlaskConical aria-hidden="true" />
-              Mode démonstration
-            </Badge>
-          ) : null}
-          <UpdateIndicator active={reportQuery.isFetching} />
-        </>
+      badge={
+        report?.mockMode ? (
+          <Badge variant="muted">
+            <FlaskConical aria-hidden="true" />
+            Démo
+          </Badge>
+        ) : null
       }
+      actions={<UpdateIndicator active={reportQuery.isFetching} />}
     >
       <QueryState
         query={reportQuery}

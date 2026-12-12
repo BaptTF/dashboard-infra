@@ -34,25 +34,26 @@ export function MetricCard({
   valueClassName?: string
 }) {
   return (
-    <Card className={cn('min-w-0 p-4', className)}>
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-muted-foreground min-h-8 text-[11px] leading-snug font-medium tracking-wide uppercase sm:min-h-0">
-          {label}
-        </p>
+    <Card className={cn('min-w-0 p-3.5 sm:p-5', className)}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-muted-foreground text-xs leading-snug font-medium sm:text-sm">{label}</p>
         {Icon ? (
           <span
             className={cn(
-              'flex size-7 shrink-0 items-center justify-center rounded-md',
+              'hidden size-8 shrink-0 items-center justify-center rounded-md sm:flex',
               toneClasses[tone],
             )}
           >
-            <Icon className="size-3.5" aria-hidden="true" />
+            <Icon className="size-4" aria-hidden="true" />
           </span>
         ) : null}
       </div>
       <div className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
         <p
-          className={cn('tnum text-2xl leading-none font-semibold tracking-tight', valueClassName)}
+          className={cn(
+            'tnum text-2xl leading-none font-semibold tracking-[-0.04em] wrap-anywhere sm:text-[30px]',
+            valueClassName,
+          )}
           title={valueTitle}
         >
           {value}

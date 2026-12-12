@@ -26,10 +26,8 @@ export function NavLink({
   const search = useSearch({ strict: false }) as Record<string, unknown>
   const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
   const linkClassName = cn(
-    'relative inline-flex h-9 items-center rounded-md px-3 text-sm font-medium transition-colors',
-    active
-      ? 'bg-secondary text-foreground'
-      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+    'relative inline-flex items-center justify-center gap-2 text-[12px] font-medium transition-colors min-[360px]:text-[13px] sm:text-sm [&_svg]:hidden [&_svg]:size-4 min-[490px]:[&_svg]:block',
+    active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
     className,
   )
   const content = (
@@ -38,7 +36,7 @@ export function NavLink({
       {active ? (
         <span
           aria-hidden="true"
-          className="bg-primary absolute inset-x-3 -bottom-[13px] h-0.5 rounded-full"
+          className="bg-primary absolute inset-x-0 -bottom-px h-0.5 rounded-full"
         />
       ) : null}
     </>

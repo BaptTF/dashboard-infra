@@ -21,13 +21,7 @@ import {
   seriesHasValue,
   stackBars,
 } from '~/lib/chart-series'
-import {
-  formatParisDateTime,
-  formatParisDay,
-  formatParisDayTime,
-  formatUtcDate,
-  formatUtcDayTime,
-} from '~/lib/dates'
+import { formatParisDateTime, formatParisDay, formatUtcDate, formatUtcDayTime } from '~/lib/dates'
 import { formatCurrency, formatPercent, formatTokens } from '~/lib/format'
 import { useTheme } from './theme-provider'
 import { EmptyState } from './empty-state'
@@ -58,9 +52,19 @@ export interface ChartTable {
   footer?: ReactNode[]
   /** Optional note under the table, for rounding or sampling caveats. */
   note?: string
+  summaryHint?: string
 }
 
-const fallbackPalette = ['#0f766e', '#2563eb', '#b45309', '#b91c1c', '#7e22ce', '#15803d']
+const fallbackPalette = [
+  '#7055eb',
+  '#149d97',
+  '#f0883b',
+  '#3d83f6',
+  '#df5293',
+  '#9d6bdd',
+  '#72a727',
+  '#cc6861',
+]
 const EMPTY_HIDDEN: string[] = []
 
 function readColors() {
@@ -106,6 +110,21 @@ const monthYearFormatter = new Intl.DateTimeFormat('fr-FR', {
   month: 'short',
   year: '2-digit',
 })
+
+function tickFormatter(timeZone: string) {
+  const day = new Intl.DateTimeFormat('fr-FR', { timeZone, month: 'short', day: 'numeric' })
+  const time = new Intl.DateTimeFormat('fr-FR', {
+    timeZone,
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  return (value: number, short: boolean) => (short ? time.format(value) : day.format(value))
+}
+
+const parisTick = tickFormatter('Europe/Paris')
+const utcTick = tickFormatter('UTC')
 
 function renderStackedBar(
   params: { coordSys: { x: number; y: number; width: number; height: number } },
@@ -214,10 +233,11 @@ export function Chart({
   const stepMs = stepSeconds != null ? stepSeconds * 1000 : undefined
   // Small legends stay readable on mobile as a wrapped DOM-free ECharts legend;
   // only large histories fall back to the accessible table.
-  const legendVisible = series.length > 1 && (!narrow || series.length <= 4)
+  const legendVisible =
+    series.length > 1 && (!listLegend || variant === 'bar') && (!narrow || series.length <= 4)
   // Five or more series do not fit in the canvas legend on a phone. The cost
   // chart opts into a readable DOM legend instead of hiding the colours.
-  const legendAsList = listLegend && series.length > 1 && !legendVisible
+  const legendAsList = listLegend && series.length > 1 && (variant === 'line' || series.length > 4)
   const legendMode = legendVisible
     ? narrow
       ? 'plain'
@@ -269,6 +289,13 @@ export function Chart({
     const hidden = new Set(hiddenSeries)
     const stackedBars = variant === 'bar' ? stackBars(series, hidden, stepMs) : null
     const domain = stackedBars ? barDomain(stackedBars, hidden) : null
+    const first = Math.min(...series.map((entry) => entry.points[0]?.x ?? Infinity))
+    const last = Math.max(...series.map((entry) => entry.points.at(-1)?.x ?? -Infinity))
+    const showTime = () => {
+      const zoom = zoomState.current
+      const fraction = zoom?.key === dataKey ? (zoom.end - zoom.start) / 100 : 1
+      return (last - first) * fraction <= 5 * 86_400_000
+    }
     // Stacked bars set their own Y max, so ECharts cannot rescale it on zoom.
     const barYMax = (start: number, end: number) => {
       if (!stackedBars || !domain) return yMax
@@ -293,7 +320,8 @@ export function Chart({
 
     const option = {
       animation: !reducedMotion,
-      animationDuration: 400,
+      animationDuration: 260,
+      textStyle: { fontFamily: '"Geist Variable", sans-serif' },
       stateAnimation: variant === 'bar' ? { duration: 0 } : undefined,
       // Time-axis ticks must follow the same clock as the labels. Without this,
       // ECharts places ticks on Paris midnight while the formatter prints UTC.
@@ -306,12 +334,12 @@ export function Chart({
         label: { description: description ?? ariaLabel },
       },
       grid: {
-        left: 6,
+        left: 0,
         // Keep the last timestamp label fully visible instead of clipping it.
         right:
           xLabelMode === 'time' || xLabelMode === 'utc-day' || xLabelMode === 'utc-time' ? 44 : 32,
-        top: legendVisible ? (narrow ? 72 : 50) : 22,
-        bottom: 54,
+        top: legendVisible ? (narrow ? 66 : 42) : 12,
+        bottom: 40,
         containLabel: true,
       },
       legend: {
@@ -326,10 +354,11 @@ export function Chart({
         top: 0,
         left: 0,
         right: 0,
-        itemWidth: 9,
-        itemHeight: 9,
-        icon: 'roundRect',
-        textStyle: { color: colors.text, fontSize: 11 },
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 20,
+        icon: 'circle',
+        textStyle: { color: colors.text, fontSize: 12 },
         pageTextStyle: { color: colors.muted, fontSize: 10 },
         pageIconColor: colors.muted,
         pageIconInactiveColor: colors.grid,
@@ -445,16 +474,27 @@ export function Chart({
       dataZoom: [
         // Bars are clipped to the grid, so a column cut by the window edge
         // stays drawn instead of vanishing when its sample timestamp leaves it.
-        { type: 'inside', throttle: 60, filterMode: variant === 'bar' ? 'none' : undefined },
+        {
+          type: 'inside',
+          throttle: 60,
+          zoomOnMouseWheel: 'ctrl',
+          moveOnMouseMove: !narrow,
+          filterMode: variant === 'bar' ? 'none' : undefined,
+        },
         {
           type: 'slider',
           filterMode: variant === 'bar' ? 'none' : undefined,
-          height: 16,
+          height: 14,
           bottom: 4,
           borderColor: colors.grid,
-          backgroundColor: 'transparent',
-          fillerColor: `${colors.palette[0]}22`,
-          handleStyle: { color: colors.palette[0], borderColor: colors.palette[0] },
+          backgroundColor: colors.background,
+          fillerColor: `${colors.palette[0]}12`,
+          dataBackground: { lineStyle: { color: colors.muted }, areaStyle: { color: colors.grid } },
+          selectedDataBackground: {
+            lineStyle: { color: colors.palette[0] },
+            areaStyle: { color: colors.palette[0], opacity: 0.1 },
+          },
+          handleStyle: { color: colors.background, borderColor: colors.palette[0] },
           textStyle: { color: colors.muted, fontSize: 10 },
           brushSelect: false,
         },
@@ -462,6 +502,7 @@ export function Chart({
       xAxis: {
         type: 'time',
         boundaryGap: false,
+        splitNumber: narrow ? 3 : 6,
         // Bars are wider than their sample: a backfill day starts at 00:00
         // while the point is 23:59, and a live bar ends one step later.
         ...(domain ? { min: domain.xMin, max: domain.xMax } : {}),
@@ -469,15 +510,15 @@ export function Chart({
         axisTick: { show: false },
         axisLabel: {
           color: colors.muted,
-          fontSize: 10,
+          fontSize: 11,
           hideOverlap: true,
           showMaxLabel: true,
           margin: 8,
           formatter: (value: number) => {
             if (xLabelMode === 'month') return monthYearFormatter.format(new Date(value))
-            if (xLabelMode === 'time') return formatParisDayTime(value)
-            if (xLabelMode === 'utc-day') return formatUtcDate(value)
-            if (xLabelMode === 'utc-time') return formatUtcDayTime(value)
+            if (xLabelMode === 'time') return parisTick(value, showTime())
+            if (xLabelMode === 'utc-day' || xLabelMode === 'utc-time')
+              return utcTick(value, xLabelMode === 'utc-time' && showTime())
             return formatParisDay(value)
           },
         },
@@ -491,9 +532,9 @@ export function Chart({
         axisTick: { show: false },
         axisLabel: {
           color: colors.muted,
-          fontSize: 10,
+          fontSize: 11,
           // The bar max is 5 % above the tallest column; its label would sit on top of the last round tick.
-          showMaxLabel: domain ? false : undefined,
+          showMaxLabel: domain || yMax === 1.05 ? false : undefined,
           formatter: (value: number) => formatValue(value, unit),
         },
         splitLine: { lineStyle: { color: colors.grid, type: 'dashed' } },
@@ -541,7 +582,7 @@ export function Chart({
                 smooth: false,
                 sampling,
                 connectNulls: false,
-                lineStyle: { width: 1.8, color },
+                lineStyle: { width: 2.3, color, join: 'round' },
                 itemStyle: { color },
                 areaStyle: area ? { opacity: stacked ? 0.16 : 0.08, color } : undefined,
                 stack: stacked ? 'total' : undefined,
@@ -685,7 +726,7 @@ export function Chart({
       />
       {legendAsList ? (
         <ul
-          className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px]"
+          className={`mt-3 flex flex-wrap gap-x-4 text-xs ${variant === 'bar' ? 'md:hidden' : ''}`}
           aria-label="Légende des séries"
         >
           {series.map((entry, index) => {
@@ -698,18 +739,18 @@ export function Chart({
                   aria-label={hidden ? `Afficher ${entry.name}` : `Masquer ${entry.name}`}
                   title={hidden ? `Afficher ${entry.name}` : `Masquer ${entry.name}`}
                   onClick={() => toggleSeries(entry.name)}
-                  className={`focus-visible:ring-ring inline-flex min-h-6 items-center gap-1.5 rounded px-0.5 text-left transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:outline-none ${hidden ? 'opacity-45' : ''}`}
+                  className="focus-visible:ring-ring hover:text-primary inline-flex min-h-8 items-center gap-1.5 rounded px-0.5 text-left font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
                 >
                   <span
-                    className="size-2 shrink-0 rounded-sm"
-                    style={{ backgroundColor: `var(--chart-${(index % 6) + 1})` }}
+                    className="size-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: hidden
+                        ? 'var(--unknown)'
+                        : (entry.color ?? `var(--chart-${(index % fallbackPalette.length) + 1})`),
+                    }}
                     aria-hidden="true"
                   />
-                  <span
-                    className={
-                      hidden ? 'text-muted-foreground line-through' : 'text-muted-foreground'
-                    }
-                  >
+                  <span className={hidden ? 'text-muted-foreground line-through' : undefined}>
                     {entry.name}
                   </span>
                 </button>
@@ -721,15 +762,20 @@ export function Chart({
       {table ? (
         <details
           key="chart-data-table"
-          className="group mt-2"
+          className="group mt-2 border-t pt-2"
           onToggle={(event) => setTableOpen(event.currentTarget.open)}
         >
-          <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex min-h-9 items-center gap-1.5 rounded text-xs font-medium focus-visible:ring-2 focus-visible:outline-none sm:min-h-6">
+          <summary className="text-muted-foreground hover:text-foreground focus-visible:ring-ring flex min-h-9 flex-wrap items-center gap-1.5 rounded text-xs font-medium focus-visible:ring-2 focus-visible:outline-none sm:min-h-7">
             <ChevronRight
               className="size-3.5 shrink-0 transition-transform group-open:rotate-90"
               aria-hidden="true"
             />
-            {tableOpen ? 'Masquer les données' : 'Voir les données sous forme de tableau'}
+            <span>
+              {tableOpen ? 'Masquer les données' : 'Voir les données sous forme de tableau'}
+            </span>
+            {table.summaryHint ? (
+              <span className="ml-auto font-normal">{table.summaryHint}</span>
+            ) : null}
           </summary>
           <div
             ref={tableScroll}
@@ -758,20 +804,21 @@ export function Chart({
                 </tr>
               </thead>
               <tbody>
-                {table.rows.map((row, rowIndex) => (
-                  <tr key={rowIndex} className="border-b last:border-0">
-                    {row.map((cell, cellIndex) => (
-                      <td
-                        key={cellIndex}
-                        className={`bg-card px-2 py-1.5 tabular-nums sm:bg-transparent sm:px-2.5 ${table.columns[cellIndex]?.align === 'right' ? 'text-right' : ''} ${
-                          cellIndex === row.length - 1 ? 'sticky right-0 z-[1] sm:static' : ''
-                        }`}
-                      >
-                        {cell}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {tableOpen &&
+                  table.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex} className="border-b last:border-0">
+                      {row.map((cell, cellIndex) => (
+                        <td
+                          key={cellIndex}
+                          className={`bg-card px-2 py-1.5 tabular-nums sm:bg-transparent sm:px-2.5 ${table.columns[cellIndex]?.align === 'right' ? 'text-right' : ''} ${
+                            cellIndex === row.length - 1 ? 'sticky right-0 z-[1] sm:static' : ''
+                          }`}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
               </tbody>
               {table.footer ? (
                 <tfoot className="bg-muted/60 font-medium">

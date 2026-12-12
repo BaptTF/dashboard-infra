@@ -1,20 +1,26 @@
 import {
-  Bot,
   Boxes,
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   CircleHelp,
   Clock3,
+  Info,
   KeyRound,
-  MousePointer2,
-  Terminal,
-  type LucideIcon,
+  ListFilter,
 } from 'lucide-react'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { EmptyState } from '~/components/empty-state'
-import { Panel } from '~/components/panel'
 import { QuotaBar } from '~/components/quota-bar'
 import { Badge } from '~/components/ui/badge'
-import { countdown, formatParisDateTime, quotaWindowInvariant, quotaWindowLabel } from '~/lib/dates'
+import { Card } from '~/components/ui/card'
+import {
+  countdown,
+  formatParisDate,
+  formatParisDateTime,
+  quotaWindowInvariant,
+  quotaWindowLabel,
+} from '~/lib/dates'
 import {
   formatCurrency,
   formatDecimal,
@@ -25,7 +31,9 @@ import {
 } from '~/lib/format'
 import {
   collectionLevel,
+  pickWeakestQuota,
   providerLabel,
+  QUOTA_WINDOW_ORDER,
   quotaThresholds,
   subscriptionDisplayName,
   subscriptionJoinKey,
@@ -33,13 +41,47 @@ import {
   type ProviderSubscription,
   type ProviderSlug,
 } from '~/lib/providers'
-import type { CollectionStatus, QuotaWindow, Severity, SubscriptionsOverview } from '~/lib/types'
+import type {
+  CollectionStatus,
+  QuotaWindow,
+  Severity,
+  SubscriptionQuota,
+  SubscriptionsOverview,
+} from '~/lib/types'
+import { cn } from '~/lib/utils'
 
-const providerIcons: Record<ProviderSlug, LucideIcon> = {
-  opencode: Terminal,
-  cursor: MousePointer2,
-  devin: Bot,
-  other: Boxes,
+function ProviderMark({ slug }: { slug: ProviderSlug }) {
+  if (slug === 'other') return <Boxes className="size-5" aria-hidden="true" />
+  return (
+    <svg viewBox="0 0 24 24" className="size-6 shrink-0" aria-hidden="true" fill="currentColor">
+      {slug === 'opencode' ? (
+        <>
+          <path fillRule="evenodd" d="M2 2h20v20H2zm4 4v12h12V6z" />
+          <path opacity=".38" d="M9 9h6v6H9z" />
+        </>
+      ) : slug === 'cursor' ? (
+        <>
+          <path d="M12 1 22 6.5 12 12 2 6.5z" opacity=".55" />
+          <path d="M2 6.5 12 12v11L2 17.5z" opacity=".85" />
+          <path d="m22 6.5-10 5.5v11l10-5.5z" />
+          <path d="m2 6.5 15 8.25V9.25L12 6.5Z" className="fill-card" />
+        </>
+      ) : slug === 'vercel' ? (
+        <path d="M12 2 24 22H0Z" />
+      ) : (
+        <>
+          <rect x="1" y="2" width="22" height="20" rx="8" fill="#408aec" />
+          <path
+            d="M6 14v-4m6 7V7m6 7v-4"
+            fill="none"
+            stroke="#fff"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </>
+      )}
+    </svg>
+  )
 }
 
 function collectionBadge(collection: CollectionStatus | null) {
@@ -106,12 +148,11 @@ function quotaWindowLine(subscriptions: ProviderSubscription[]): string | null {
     .join(' · ')}.`
 }
 
-function subscriptionGridClass(count: number): string {
-  if (count <= 1) return 'grid items-start gap-3'
-  if (count === 2 || count === 4) return 'grid items-start gap-3 sm:grid-cols-2'
-  if (count % 3 === 0) return 'grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3'
+function detailGridClass(count: number): string {
+  if (count <= 1) return 'grid items-start gap-4'
+  if (count === 2 || count === 4) return 'grid items-start gap-5 sm:grid-cols-2'
   // Five OpenCode subscriptions become 3 + 2 instead of one orphan card.
-  return 'grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3'
+  return 'grid items-start gap-5 sm:grid-cols-2 lg:grid-cols-3'
 }
 
 function spendSeverity(ratio: number | null): Severity | null {
@@ -127,6 +168,7 @@ function coreSubscription(subscription: ProviderSubscription): boolean {
     subscription.spendBuckets.length > 0 ||
     subscription.acu.length > 0 ||
     subscription.acuCycle != null ||
+    subscription.credits.length > 0 ||
     subscription.monthlyCostUsd != null
   if (hasData) return true
   // A provider-level collection entry has no subscription label. The provider
@@ -134,15 +176,13 @@ function coreSubscription(subscription: ProviderSubscription): boolean {
   return subscription.collection != null && subscription.subscription !== 'Abonnement inconnu'
 }
 
-function SubscriptionCard({
+function SubscriptionDetails({
   subscription,
   weightStale,
 }: {
   subscription: ProviderSubscription
   weightStale: boolean
 }) {
-  const status = collectionBadge(subscription.collection)
-  const StatusIcon = status.Icon
   const totalAcu = subscription.acu.find((acu) => acu.product === 'all')
   const otherAcu = subscription.acu.filter((acu) => acu.product !== 'all')
   // Total, included and API share one monthly billing cycle. Keep the exact
@@ -152,42 +192,20 @@ function SubscriptionCard({
   )?.quota
 
   return (
-    <div
-      className="bg-surface-raised/40 min-w-0 rounded-md border p-3.5"
-      data-subscription={subscription.subscription}
-      data-collection={collectionLevel(subscription.collection)}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold break-words">
-            {subscriptionDisplayName(subscription.provider, subscription.subscription)}
-          </h3>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            {providerLabel(subscription.provider)}
-            {subscription.quotas.length > 0
-              ? ` · ${subscription.quotas.length} fenêtre${subscription.quotas.length > 1 ? 's' : ''}`
-              : ''}
-          </p>
-        </div>
-        {subscription.monthlyCostUsd != null ? (
-          <Badge variant="outline" className="tnum">
-            {formatCurrency(subscription.monthlyCostUsd)} / mois
-          </Badge>
+    <div className="bg-surface-raised min-w-0 border-t px-4 py-4 sm:px-6">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-muted-foreground text-xs" suppressHydrationWarning>
+          {collectionDetail(subscription.collection)}
+        </span>
+        {subscription.endsAt ? (
+          <span className="text-warning text-xs font-medium">
+            Résilié · Fin d’accès le {formatParisDateTime(subscription.endsAt)}
+          </span>
         ) : null}
       </div>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Badge variant={status.tone} title={collectionDetail(subscription.collection)}>
-          <StatusIcon aria-hidden="true" />
-          {status.label}
-        </Badge>
-        <span className="text-muted-foreground text-xs">
-          {collectionDetail(subscription.collection)}
-        </span>
-      </div>
-
       {subscription.quotas.length > 0 ? (
-        <div className="mt-3 space-y-4">
+        <div className={cn('mt-4', detailGridClass(subscription.quotas.length))}>
           {subscription.quotas.map((quota) => (
             <QuotaBar
               key={`${quota.window}-${quota.quota}-${quota.resetAt ?? 'none'}`}
@@ -198,7 +216,8 @@ function SubscriptionCard({
               severity={quota.severity}
               dryDays={quota.dryDays}
               resetAt={
-                quota.window === 'monthly' && quota.quota !== monthlyResetQuota
+                quota.window === 'monthly' &&
+                (quota.quota !== monthlyResetQuota || subscription.endsAt != null)
                   ? null
                   : quota.resetAt
               }
@@ -208,8 +227,33 @@ function SubscriptionCard({
         </div>
       ) : null}
 
+      {subscription.credits.length > 0 ? (
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+          {subscription.credits.map((credit) => (
+            <div key={credit.kind}>
+              <p className="text-sm font-medium">{quotaLabel(credit.kind)}</p>
+              <p className="tnum mt-0.5 text-sm font-semibold">
+                {credit.balanceUsd != null
+                  ? `${formatCurrency(credit.balanceUsd)} restants`
+                  : 'Solde indisponible'}
+              </p>
+              {credit.usedUsd != null ? (
+                <p className="text-muted-foreground mt-0.5 text-xs">
+                  Cumul consommé {formatCurrency(credit.usedUsd)} — depuis l’ouverture du compte
+                </p>
+              ) : null}
+              {credit.resetAt != null ? (
+                <p suppressHydrationWarning className="text-muted-foreground mt-0.5 text-xs">
+                  Reset {countdown(credit.resetAt)} · {formatParisDateTime(credit.resetAt * 1000)}
+                </p>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {subscription.spendBuckets.length > 0 ? (
-        <div className="mt-4 space-y-3 border-t pt-3">
+        <div className="mt-4 grid gap-5 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3">
           <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
             Dépenses et limites
           </p>
@@ -281,7 +325,7 @@ function SubscriptionCard({
       ) : null}
 
       {subscription.weights.length > 0 ? (
-        <div className="mt-4 border-t pt-3">
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <KeyRound className="text-muted-foreground size-3.5" aria-hidden="true" />
             <p className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
@@ -289,7 +333,7 @@ function SubscriptionCard({
             </p>
             {weightStale ? <Badge variant="warning">Dernier connu</Badge> : null}
           </div>
-          <ul className="mt-2 space-y-1.5">
+          <ul className="flex flex-wrap gap-x-4 gap-y-1.5">
             {subscription.weights.map((weight) => (
               <li
                 key={`${weight.provider}-${weight.key}`}
@@ -309,6 +353,7 @@ function SubscriptionCard({
       {subscription.quotas.length === 0 &&
       subscription.spendBuckets.length === 0 &&
       subscription.acu.length === 0 &&
+      subscription.credits.length === 0 &&
       subscription.weights.length === 0 ? (
         <p className="text-muted-foreground mt-3 text-xs">Aucune métrique pour cet abonnement.</p>
       ) : null}
@@ -331,25 +376,241 @@ function weightFreshnessLine(overview: SubscriptionsOverview): string {
   return 'Poids : fraîcheur inconnue.'
 }
 
-export function ProviderCard({
+function needsAttention(subscription: ProviderSubscription) {
+  return (
+    collectionLevel(subscription.collection) !== 'ok' ||
+    subscription.endsAt != null ||
+    subscription.quotas.some((quota) => quota.severity !== 0 || (quota.usedRatio ?? 0) >= 1) ||
+    subscription.spendBuckets.some((bucket) => (bucket.usedRatio ?? 0) >= 0.8) ||
+    subscription.credits.some((credit) => credit.balanceUsd == null || credit.balanceUsd <= 0)
+  )
+}
+
+function primaryQuota(quotas: SubscriptionQuota[], window: QuotaWindow) {
+  const matching = quotas.filter((quota) => quota.window === window)
+  return matching.find((quota) => quota.quota === 'total') ?? pickWeakestQuota(matching)?.quota
+}
+
+function accountColumns(subscriptions: ProviderSubscription[]) {
+  const columns: {
+    label: string
+    meter?: boolean
+    render: (subscription: ProviderSubscription, now: number) => ReactNode
+  }[] = []
+  const quotas = subscriptions.flatMap((subscription) => subscription.quotas)
+  for (const window of QUOTA_WINDOW_ORDER) {
+    const kinds = new Set(
+      quotas.filter((quota) => quota.window === window).map((quota) => quota.quota),
+    )
+    if (!kinds.size) continue
+    const main = kinds.has('total') ? 'total' : kinds.size === 1 ? [...kinds][0] : null
+    const label =
+      window === 'rolling'
+        ? 'Glissant · 5 h'
+        : `${quotaWindowLabel(window)}${main && main !== 'total' ? ` · ${quotaLabel(main)}` : ''}`
+    columns.push({
+      label,
+      meter: true,
+      render(subscription, now) {
+        const quota = primaryQuota(subscription.quotas, window)
+        if (!quota) return null
+        return (
+          <QuotaBar
+            {...quota}
+            compact
+            label={window === 'weekly' ? label.replace('Hebdomadaire', 'Hebdo') : label}
+            resetAt={
+              window === 'monthly' && subscription.endsAt
+                ? Date.parse(subscription.endsAt) / 1000
+                : quota.resetAt
+            }
+            now={now}
+          />
+        )
+      },
+    })
+  }
+  if (subscriptions.some((row) => row.weights.length)) {
+    columns.push({
+      label: 'Poids Bifrost',
+      render: ({ weights }) =>
+        weights.length ? (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <KeyRound aria-hidden="true" className="text-muted-foreground size-3.5" />
+            {weights.map((weight) => formatWeight(weight.weight)).join(' · ')}
+          </span>
+        ) : null,
+    })
+  }
+  if (subscriptions.some((row) => row.acu.length)) {
+    columns.push({
+      label: 'Consommation ACU',
+      render: ({ acu }) => formatDecimal(acu.find((item) => item.product === 'all')?.consumed),
+    })
+  }
+  const creditKinds = new Set(
+    subscriptions.flatMap((row) => row.credits.map((credit) => credit.kind)),
+  )
+  for (const kind of creditKinds) {
+    columns.push({
+      label: quotaLabel(kind),
+      render: ({ credits }) =>
+        formatCurrency(credits.find((credit) => credit.kind === kind)?.balanceUsd),
+    })
+  }
+  if (subscriptions.some((row) => row.spendBuckets.length)) {
+    columns.push({
+      label: 'Dépenses',
+      render: ({ spendBuckets }) =>
+        spendBuckets.length
+          ? formatCurrency(spendBuckets.reduce((sum, bucket) => sum + bucket.spendUsd, 0))
+          : null,
+    })
+  }
+  if (!columns.length) {
+    columns.push({
+      label: 'Dernière collecte',
+      render: ({ collection }) =>
+        collection?.lastSuccessAt ? formatParisDateTime(collection.lastSuccessAt * 1000) : null,
+    })
+  }
+  return columns
+}
+
+function SubscriptionRow({
+  subscription,
+  columns,
+  weightStale,
+  now,
+}: {
+  subscription: ProviderSubscription
+  columns: ReturnType<typeof accountColumns>
+  weightStale: boolean
+  now: number
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  const status = collectionBadge(subscription.collection)
+  const name = subscriptionDisplayName(subscription.provider, subscription.subscription)
+  const fullName = `${providerLabel(subscription.provider)} · ${name}`
+  const extraRisk = subscription.quotas.filter(
+    (quota) =>
+      (quota.severity === 1 || quota.severity === 2 || (quota.usedRatio ?? 0) >= 1) &&
+      primaryQuota(subscription.quotas, quota.window) !== quota,
+  )
+  return (
+    <div
+      data-subscription={subscription.subscription}
+      data-collection={collectionLevel(subscription.collection)}
+    >
+      <div
+        className={cn(
+          'subscription-row hover:bg-surface-raised relative items-center gap-x-4 gap-y-3 px-4 py-4 transition-colors sm:gap-x-6 sm:px-6 lg:py-3.5 xl:gap-x-9',
+          expanded && 'bg-surface-raised',
+        )}
+      >
+        <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 pr-7 lg:col-span-1 lg:block lg:pr-0">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold wrap-anywhere">{name}</h3>
+            {subscription.monthlyCostUsd != null && (
+              <p className="text-muted-foreground tnum mt-0.5 text-xs">
+                {formatCurrency(subscription.monthlyCostUsd)} / mois
+              </p>
+            )}
+            {subscription.endsAt && (
+              <p className="text-warning mt-0.5 text-xs font-medium">
+                Fin le{' '}
+                <time dateTime={subscription.endsAt}>{formatParisDate(subscription.endsAt)}</time>
+              </p>
+            )}
+            {extraRisk.length > 0 && (
+              <p className="text-warning mt-0.5 text-xs font-medium">
+                {extraRisk.map((quota) => quotaLabel(quota.quota)).join(', ')} sous tension
+              </p>
+            )}
+          </div>
+          <span
+            className={cn(
+              'shrink-0 text-xs lg:hidden',
+              status.tone === 'success'
+                ? 'text-success'
+                : status.tone === 'danger'
+                  ? 'text-danger'
+                  : status.tone === 'muted'
+                    ? 'text-muted-foreground'
+                    : 'text-warning',
+            )}
+          >
+            {status.label}
+          </span>
+        </div>
+        {columns.map(({ label, render, meter }) => {
+          const cell = render(subscription, now)
+          return (
+            <div
+              key={label}
+              className={cn(
+                'tnum min-w-0 text-[13px] font-medium',
+                columns.length === 1 && 'col-span-2 lg:col-span-1',
+              )}
+              aria-label={label}
+              role="group"
+            >
+              {(!meter || !cell) && (
+                <p className="text-muted-foreground mb-1 text-xs font-normal lg:hidden">{label}</p>
+              )}
+              {cell ?? <span className="text-muted-foreground">—</span>}
+            </div>
+          )
+        })}
+        <div className="hidden lg:block">
+          <Badge variant={status.tone}>
+            <status.Icon aria-hidden="true" />
+            {status.label}
+          </Badge>
+        </div>
+        <button
+          type="button"
+          aria-label={`Détails · ${fullName}`}
+          aria-controls={id}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className="text-muted-foreground focus-visible:ring-ring absolute inset-0 flex items-start justify-end pt-[18px] pr-4 focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset sm:pr-6 lg:items-center lg:pt-0 lg:pr-7"
+        >
+          <ChevronDown
+            aria-hidden="true"
+            className={cn('size-4 transition-transform', expanded && 'rotate-180')}
+          />
+        </button>
+      </div>
+      <div id={id} hidden={!expanded}>
+        {expanded && <SubscriptionDetails subscription={subscription} weightStale={weightStale} />}
+      </div>
+    </div>
+  )
+}
+
+function ProviderCard({
   group,
   overview,
-  className,
+  watchOnly,
 }: {
   group: ProviderGroup
   overview: SubscriptionsOverview
-  className?: string
+  watchOnly: boolean
 }) {
-  const Icon = providerIcons[group.slug]
   const status = collectionBadge(group.collection)
-  const StatusIcon = status.Icon
-  const weightStale = overview.weights.length > 0 && overview.weightStatus.stale
-  const visibleSubscriptions = group.subscriptions.filter(coreSubscription)
+  const weightStale =
+    group.weights.length > 0 &&
+    (overview.weightStatus.stale || overview.weightStatus.success === false)
+  const subscriptions = group.subscriptions.filter(coreSubscription)
+  const visibleSubscriptions = watchOnly ? subscriptions.filter(needsAttention) : subscriptions
+  const columns = accountColumns(subscriptions)
   const detachedWeights =
     group.slug === 'opencode'
       ? group.weights.filter(
           (weight) =>
-            !visibleSubscriptions.some(
+            !subscriptions.some(
               (subscription) =>
                 subscriptionJoinKey(subscription.provider, subscription.subscription) ===
                 subscriptionJoinKey(weight.provider, weight.subscription),
@@ -357,63 +618,66 @@ export function ProviderCard({
         )
       : []
 
+  if (watchOnly && !visibleSubscriptions.length) return null
+
   return (
-    <Panel
-      title={
-        <span className="flex items-center gap-2.5">
-          <span
-            className="dark:text-background flex size-7 items-center justify-center rounded-md text-white"
-            style={{ backgroundColor: group.meta.accent }}
-          >
-            <Icon className="size-3.5" aria-hidden="true" />
-          </span>
-          <span>
-            {group.meta.name}
-            {group.rawProviders.length > 0 ? (
-              <span className="text-muted-foreground ml-2 font-mono text-[10px] font-normal">
-                {' · '}
-                {group.rawProviders.join(' · ')}
-              </span>
-            ) : null}
-          </span>
-        </span>
-      }
-      description={group.meta.description}
-      actions={
-        <Badge variant={status.tone}>
-          <StatusIcon aria-hidden="true" />
-          {status.label}
-        </Badge>
-      }
-      contentClassName="space-y-3"
-      className={className}
+    <Card
+      className="min-w-0 overflow-hidden"
+      style={{ '--columns': columns.length } as CSSProperties}
     >
-      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span>{collectionDetail(group.collection)}</span>
-        {visibleSubscriptions.length > 0 ? (
-          <span className="ml-auto">
-            {visibleSubscriptions.length} abonnement{visibleSubscriptions.length > 1 ? 's' : ''}
+      <div className="relative flex min-h-14 flex-wrap items-center gap-x-2 gap-y-2 px-4 py-3 pr-14 sm:px-6 sm:py-4 sm:pr-16">
+        <h2 className="flex items-center gap-2.5 text-[17px] font-semibold tracking-tight">
+          <ProviderMark slug={group.slug} />
+          {group.meta.name}
+          <span className="bg-muted text-muted-foreground tnum rounded-md px-2 py-0.5 text-xs font-medium">
+            {visibleSubscriptions.length}
           </span>
-        ) : null}
-      </div>
-
-      {visibleSubscriptions.some((subscription) => subscription.quotas.length > 0) ? (
-        <div className="text-muted-foreground space-y-1 text-xs">
-          <p>{providerQuotaHint(visibleSubscriptions)}</p>
-          <p>{quotaWindowLine(visibleSubscriptions)}</p>
+        </h2>
+        {weightStale && <Badge variant="warning">Poids : dernier connu</Badge>}
+        <div className="ml-auto hidden items-center gap-2 sm:flex">
+          {status.tone !== 'success' && (
+            <Badge variant={status.tone}>
+              <status.Icon aria-hidden="true" />
+              {status.label}
+            </Badge>
+          )}
         </div>
-      ) : null}
-      {group.slug === 'opencode' ? (
-        <p className="text-muted-foreground text-xs">{weightFreshnessLine(overview)}</p>
-      ) : null}
-
+        <details className="group w-full not-open:contents">
+          <summary
+            className="text-muted-foreground hover:bg-muted group-open:bg-accent group-open:text-primary absolute top-2 right-2 flex size-10 items-center justify-center rounded-md sm:top-[10px] sm:right-4"
+            aria-label={`Informations sur ${group.meta.name}`}
+          >
+            <Info className="size-4" aria-hidden="true" />
+          </summary>
+          <div className="text-muted-foreground w-full space-y-1 text-xs leading-relaxed">
+            <p>{group.meta.description}</p>
+            <p suppressHydrationWarning>
+              {status.label} · {collectionDetail(group.collection)}
+            </p>
+            <p>{providerQuotaHint(subscriptions)}</p>
+            <p>{quotaWindowLine(subscriptions)}</p>
+            {group.slug === 'opencode' && (
+              <p suppressHydrationWarning>{weightFreshnessLine(overview)}</p>
+            )}
+          </div>
+        </details>
+      </div>
       {visibleSubscriptions.length > 0 ? (
-        <div className={subscriptionGridClass(visibleSubscriptions.length)}>
+        <div className="divide-y">
+          <div className="subscription-row bg-surface-raised text-muted-foreground hidden items-center gap-x-6 border-t px-6 py-2.5 text-xs font-medium lg:grid xl:gap-x-9">
+            <span>Compte</span>
+            {columns.map(({ label }) => (
+              <span key={label}>{label}</span>
+            ))}
+            <span>État de la collecte</span>
+          </div>
           {visibleSubscriptions.map((subscription) => (
-            <SubscriptionCard
+            <SubscriptionRow
               key={`${subscription.provider}-${subscription.subscription}`}
               subscription={subscription}
               weightStale={weightStale}
+              columns={columns}
+              now={Date.parse(overview.fetchedAt)}
             />
           ))}
         </div>
@@ -426,7 +690,7 @@ export function ProviderCard({
       )}
 
       {detachedWeights.length > 0 ? (
-        <details className="rounded-md border px-3 py-2">
+        <details className="border-t px-4 py-2 sm:px-6">
           <summary className="text-muted-foreground hover:text-foreground inline-flex min-h-9 items-center text-xs font-medium sm:min-h-6">
             {detachedWeights.length} clé{detachedWeights.length > 1 ? 's' : ''} de poids sans
             abonnement
@@ -450,38 +714,55 @@ export function ProviderCard({
           </ul>
         </details>
       ) : null}
+    </Card>
+  )
+}
 
-      {group.spendBuckets.length > 0 &&
-      !visibleSubscriptions.some((subscription) => subscription.spendBuckets.length > 0) ? (
-        <div className="space-y-3 border-t pt-3">
-          {group.spendBuckets.map((bucket) => (
-            <QuotaBar
-              key={`${bucket.subscription}-${bucket.bucket}`}
-              label={`${subscriptionDisplayName(bucket.provider, bucket.subscription)} · ${quotaLabel(bucket.bucket)}`}
-              window="monthly"
-              usedRatio={bucket.usedRatio}
-              elapsedRatio={null}
-              severity={spendSeverity(bucket.usedRatio)}
-              dryDays={null}
-              resetAt={null}
-              hint={`${formatCurrency(bucket.spendUsd)} dépensés${bucket.limitUsd != null ? ` sur ${formatCurrency(bucket.limitUsd)}` : ''}`}
-              thresholds={{ warn: 0.8, critical: 0.95 }}
-            />
+export function ProviderList({
+  groups,
+  overview,
+}: {
+  groups: ProviderGroup[]
+  overview: SubscriptionsOverview
+}) {
+  const [watchOnly, setWatchOnly] = useState(false)
+  const accounts = groups.flatMap((group) => group.subscriptions.filter(coreSubscription))
+  const watching = accounts.filter(needsAttention).length
+  if (!groups.length) return null
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xl font-semibold tracking-[-0.035em]">Fournisseurs</p>
+        <div
+          className="bg-card flex items-center gap-0.5 rounded-md border p-[3px] shadow-xs"
+          role="group"
+          aria-label="Filtrer les comptes"
+        >
+          {[false, true].map((watch) => (
+            <button
+              type="button"
+              key={String(watch)}
+              onClick={() => setWatchOnly(watch)}
+              aria-pressed={watchOnly === watch}
+              className="text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground inline-flex h-8 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium transition-colors sm:text-[13px]"
+            >
+              {watch && <ListFilter className="size-3.5" aria-hidden="true" />}
+              {watch ? 'À surveiller' : 'Tous les comptes'}
+              <span className="tnum">{watch ? watching : accounts.length}</span>
+            </button>
           ))}
         </div>
-      ) : null}
-
-      {group.acu.length > 0 &&
-      !visibleSubscriptions.some((subscription) => subscription.acu.length > 0) ? (
-        <div className="flex flex-wrap gap-1.5 border-t pt-3">
-          {group.acu.map((acu) => (
-            <Badge key={`${acu.subscription}-${acu.product}`} variant="secondary">
-              {subscriptionDisplayName(acu.provider, acu.subscription)} ·{' '}
-              {formatNumber(acu.consumed)} ACU · {acu.product}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
-    </Panel>
+      </div>
+      {watchOnly && !watching && (
+        <EmptyState
+          title="Aucun compte à surveiller"
+          description="Aucune alerte de quota, de collecte ou de fin d’accès."
+          icon={CircleCheck}
+        />
+      )}
+      {groups.map((group) => (
+        <ProviderCard key={group.slug} group={group} overview={overview} watchOnly={watchOnly} />
+      ))}
+    </div>
   )
 }

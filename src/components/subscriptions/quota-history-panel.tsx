@@ -71,7 +71,8 @@ export function QuotaHistoryPanel({
   const allSeries = data ? mergeQuotaHistorySeries(data.series) : []
   const seriesSignature = allSeries.map(seriesId).sort().join('\u0000')
   const scope = `${window}\u0000${range}\u0000${seriesSignature}`
-  const defaultIds = allSeries.filter((entry) => entry.quota === 'total').map(seriesId)
+  const totals = allSeries.filter((entry) => entry.quota === 'total')
+  const defaultIds = (totals.length ? totals : allSeries).map(seriesId)
   const selectedIds = new Set(selection?.scope === scope ? selection.ids : defaultIds)
   const series = allSeries.filter((entry) => selectedIds.has(seriesId(entry)))
   const detailSeries = allSeries.filter((entry) => entry.quota !== 'total')
@@ -85,7 +86,7 @@ export function QuotaHistoryPanel({
     setIds([...next])
   }
   const selectAll = () => setIds(allSeries.map(seriesId))
-  const selectTotals = () => setIds(defaultIds)
+  const selectTotals = () => setIds(totals.map(seriesId))
   const chartSeries = series.map((entry) => ({
     name: seriesLabel(entry, withDetails),
     points: entry.points.map((point) => ({ x: point.timestamp * 1000, y: point.value })),
@@ -134,25 +135,14 @@ export function QuotaHistoryPanel({
       ? 'Aucune série de quota n’est exportée pour cette fenêtre. Aucun historique synthétique n’est fabriqué.'
       : 'Aucun point n’a encore été collecté pour cette fenêtre. Aucun historique synthétique n’est fabriqué : la courbe démarrera au premier scrape.'
 
-  const baseDescription = thresholdPercent
-    ? `Consommation observée dans Prometheus. Repères à ${thresholdPercent} pour cette fenêtre. Les trous de collecte restent visibles.`
-    : series.length > 0
-      ? 'Consommation observée dans Prometheus. Plusieurs grilles de repères coexistent : les seuils sont masqués pour ne pas induire en erreur. Les trous de collecte restent visibles.'
-      : 'Consommation observée dans Prometheus. La courbe commence à la première série collectée, jamais avant.'
-  const selectionNote =
-    allSeries.length === 0
-      ? ''
-      : series.length === allSeries.length
-        ? 'Toutes les séries.'
-        : `${series.length} série${series.length > 1 ? 's' : ''} sélectionnée${series.length > 1 ? 's' : ''}.`
-  const description = `${baseDescription} ${
-    withDetails ? 'Détails inclus.' : 'Totaux par clé.'
-  } ${selectionNote}`
+  const description = thresholdPercent
+    ? `Repères à ${thresholdPercent}.`
+    : 'Plusieurs grilles de repères coexistent : seuils masqués.'
 
   return (
     <Panel
       title="Historique des quotas"
-      description={description}
+      contentClassName="pt-3 sm:pt-3 sm:pb-3"
       actions={
         <>
           <TimeRangePicker
@@ -165,11 +155,15 @@ export function QuotaHistoryPanel({
           {allSeries.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="bg-card h-[38px] gap-1.5 px-2.5 sm:h-[34px]"
+                >
                   <ListFilter aria-hidden="true" />
-                  Séries
-                  <span className="text-muted-foreground text-[11px]">
-                    ({series.length}/{allSeries.length})
+                  <span className="sr-only min-[440px]:not-sr-only">Séries</span>
+                  <span className="text-muted-foreground tnum text-[11px]">
+                    {series.length}/{allSeries.length}
                   </span>
                 </Button>
               </DropdownMenuTrigger>
@@ -177,6 +171,7 @@ export function QuotaHistoryPanel({
                 <div className="flex gap-1 p-1">
                   <DropdownMenuItem
                     className="flex-1 justify-center px-2"
+                    disabled={totals.length === 0}
                     onSelect={() => selectTotals()}
                   >
                     Totaux seuls
@@ -189,23 +184,21 @@ export function QuotaHistoryPanel({
                   </DropdownMenuItem>
                 </div>
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel>Totaux par clé</DropdownMenuLabel>
-                {allSeries
-                  .filter((entry) => entry.quota === 'total')
-                  .map((entry) => {
-                    const id = seriesId(entry)
-                    return (
-                      <DropdownMenuCheckboxItem
-                        key={id}
-                        checked={selectedIds.has(id)}
-                        onCheckedChange={() => toggleSeries(id)}
-                        onSelect={(event) => event.preventDefault()}
-                        className="whitespace-normal"
-                      >
-                        {seriesLabel(entry, false)}
-                      </DropdownMenuCheckboxItem>
-                    )
-                  })}
+                {totals.length > 0 ? <DropdownMenuLabel>Totaux par clé</DropdownMenuLabel> : null}
+                {totals.map((entry) => {
+                  const id = seriesId(entry)
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={id}
+                      checked={selectedIds.has(id)}
+                      onCheckedChange={() => toggleSeries(id)}
+                      onSelect={(event) => event.preventDefault()}
+                      className="whitespace-normal"
+                    >
+                      {seriesLabel(entry, false)}
+                    </DropdownMenuCheckboxItem>
+                  )
+                })}
                 {hasDetailSeries ? (
                   <>
                     <DropdownMenuSeparator />
@@ -272,17 +265,21 @@ export function QuotaHistoryPanel({
           icon={ListFilter}
         />
       ) : data ? (
-        <div className="space-y-3">
+        <div>
           <Chart
             series={chartSeries}
             unit="percent"
             ariaLabel={`Historique de consommation des quotas — ${quotaWindowLabel(window)}, ${historyRangeLabel(range)}`}
             description={`Courbe de consommation des quotas — ${quotaWindowLabel(window)} sur ${historyRangeLabel(range)}. ${description}`}
-            height={300}
+            height={232}
             thresholdLines={thresholds ? [thresholds.warn, thresholds.critical] : undefined}
             yMax={1.05}
             xLabelMode="time"
-            table={table}
+            table={{
+              ...table,
+              summaryHint: `Pas de ${data.stepSeconds / 3600} h`,
+              note: `${description} Première mesure : ${data.firstSampleAt ? formatParisDateTime(data.firstSampleAt) : 'inconnue'}.`,
+            }}
             stepSeconds={data.stepSeconds}
             dataKey={`quotas-${window}-${range}-${withDetails ? 'details' : 'totals'}`}
             listLegend
@@ -294,16 +291,6 @@ export function QuotaHistoryPanel({
               1 mesure, courbe à partir du prochain relevé.
             </p>
           ) : null}
-          <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-            <span>
-              Première mesure :{' '}
-              <strong className="text-foreground font-medium">
-                {data.firstSampleAt ? formatParisDateTime(data.firstSampleAt) : 'inconnue'}
-              </strong>
-            </span>
-            <span>Pas de {Math.round(data.stepSeconds / 60)} min</span>
-            <span>Les trous de collecte restent visibles.</span>
-          </div>
         </div>
       ) : null}
     </Panel>

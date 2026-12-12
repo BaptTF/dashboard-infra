@@ -85,7 +85,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            APP_VERSION=${{ github.ref_name }}
+            APP_VERSION=sha-${{ steps.shortsha.outputs.value }}
           provenance: true
           sbom: true
           cache-from: type=gha

@@ -68,7 +68,9 @@ export function TimeRangePicker({
       aria-label={label}
       aria-busy={pending != null && pending.from === value}
       className={cn(
-        'bg-muted/80 inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border p-0.5',
+        'inline-flex max-w-full items-center gap-0.5 rounded-[10px] p-[3px]',
+        size === 'sm' ? 'bg-muted' : 'bg-card border shadow-xs',
+        options.length >= 5 && 'w-full sm:w-fit',
         className,
       )}
     >
@@ -82,10 +84,14 @@ export function TimeRangePicker({
             aria-pressed={active}
             title={option.title}
             className={cn(
-              'inline-flex items-center justify-center rounded-[5px] font-medium transition-colors',
-              size === 'sm' ? 'h-9 px-2 text-[11px] sm:h-7' : 'h-9 px-2.5 text-xs sm:h-8',
+              'inline-flex flex-auto items-center justify-center rounded-[7px] text-center text-[11px] leading-tight font-medium transition-colors sm:flex-none',
+              size === 'sm'
+                ? 'h-8 px-2 sm:h-7 sm:px-2.5 sm:text-xs'
+                : 'h-9 px-1.5 min-[380px]:text-xs sm:h-8 sm:px-3 sm:text-[13px]',
               active
-                ? 'bg-background text-foreground border-border border shadow-xs'
+                ? size === 'sm'
+                  ? 'bg-card text-foreground shadow-sm'
+                  : 'bg-accent text-accent-foreground'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >

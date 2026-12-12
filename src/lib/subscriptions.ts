@@ -4,6 +4,7 @@ import type {
   AcuCycle,
   AcuUsage,
   CollectionStatus,
+  CreditBalance,
   KeyWeight,
   MetricSample,
   QuotaWindow,
@@ -32,6 +33,9 @@ export const SUBSCRIPTION_METRICS = {
   acuConsumed: 'ai_usage_acu_consumed',
   acuCycleStart: 'ai_usage_acu_cycle_start_timestamp_seconds',
   acuCycleReset: 'ai_usage_acu_cycle_reset_timestamp_seconds',
+  creditBalance: 'ai_usage_credit_balance_usd',
+  creditUsed: 'ai_usage_credit_used_usd',
+  creditReset: 'ai_usage_credit_reset_timestamp_seconds',
   collectionSuccess: 'ai_usage_collection_success',
   collectionPartial: 'ai_usage_collection_partial',
   collectionLastSuccess: 'ai_usage_collection_last_success_timestamp_seconds',
@@ -69,6 +73,9 @@ export function buildSubscriptionQueries(): Record<SubscriptionMetricKey, string
     acuConsumed: deduped(m.acuConsumed),
     acuCycleStart: deduped(m.acuCycleStart),
     acuCycleReset: deduped(m.acuCycleReset),
+    creditBalance: deduped(m.creditBalance),
+    creditUsed: deduped(m.creditUsed),
+    creditReset: deduped(m.creditReset),
     collectionSuccess: dedupedMin(m.collectionSuccess),
     collectionPartial: deduped(m.collectionPartial),
     collectionLastSuccess: deduped(m.collectionLastSuccess),
@@ -369,6 +376,66 @@ export function assembleAcuCycles(
     })
   }
   return [...entries.values()]
+}
+
+const CREDIT_KIND_ORDER = ['credits', 'token_pass'] as const
+
+function creditKindOrder(kind: string): number {
+  const index = CREDIT_KIND_ORDER.indexOf(kind as (typeof CREDIT_KIND_ORDER)[number])
+  return index === -1 ? CREDIT_KIND_ORDER.length : index
+}
+
+/**
+ * Joins the three credit gauges. A missing balance stays null: zero would look
+ * like an empty wallet. usedUsd is only attached when the exporter published it.
+ */
+export function assembleCredits(
+  balanceSamples: MetricSample[],
+  usedSamples: MetricSample[],
+  resetSamples: MetricSample[],
+): CreditBalance[] {
+  const entries = new Map<string, CreditBalance>()
+  const ensure = (sample: MetricSample): CreditBalance => {
+    const provider = providerName(sample)
+    const subscription = subscriptionName(sample)
+    const kind = label(sample, 'kind') || 'credits'
+    const key = `${provider}\u0000${subscription}\u0000${kind}`
+    let entry = entries.get(key)
+    if (!entry) {
+      entry = {
+        provider,
+        subscription,
+        kind,
+        balanceUsd: null,
+        usedUsd: null,
+        resetAt: null,
+      }
+      entries.set(key, entry)
+    }
+    return entry
+  }
+
+  for (const sample of balanceSamples) {
+    const entry = ensure(sample)
+    entry.balanceUsd =
+      entry.balanceUsd == null ? sample.value : Math.max(entry.balanceUsd, sample.value)
+  }
+  for (const sample of usedSamples) {
+    const entry = ensure(sample)
+    entry.usedUsd = entry.usedUsd == null ? sample.value : Math.max(entry.usedUsd, sample.value)
+  }
+  for (const sample of resetSamples) {
+    const entry = ensure(sample)
+    entry.resetAt = entry.resetAt == null ? sample.value : Math.max(entry.resetAt, sample.value)
+  }
+
+  return [...entries.values()].sort(
+    (a, b) =>
+      a.provider.localeCompare(b.provider, 'fr') ||
+      a.subscription.localeCompare(b.subscription, 'fr') ||
+      creditKindOrder(a.kind) - creditKindOrder(b.kind) ||
+      a.kind.localeCompare(b.kind, 'fr'),
+  )
 }
 
 export function assembleWeights(samples: MetricSample[]): KeyWeight[] {

@@ -25,21 +25,21 @@ export function Panel({
   const Heading = level === 2 ? 'h2' : 'h3'
   return (
     <Card className={cn('min-w-0', className)}>
-      <CardHeader className="border-border/70 flex-col gap-3 border-b sm:flex-row sm:items-start sm:justify-between">
+      <CardHeader className="flex-col gap-3 pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:pb-0 lg:px-6">
         <div className="min-w-0">
-          <Heading id={id} className="text-sm leading-tight font-semibold tracking-tight">
+          <Heading id={id} className="text-base leading-tight font-semibold tracking-[-0.025em]">
             {title}
           </Heading>
           {description ? <CardDescription className="mt-1">{description}</CardDescription> : null}
         </div>
         {actions ? (
-          <div className="no-print flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
+          <div className="no-print flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
             {actions}
           </div>
         ) : null}
       </CardHeader>
       <CardContent
-        className={cn('pt-4 sm:pt-5', contentClassName)}
+        className={cn('pt-4 sm:pt-5 lg:px-6', contentClassName)}
         role="region"
         aria-labelledby={id}
       >

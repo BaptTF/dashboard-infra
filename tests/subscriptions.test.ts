@@ -3,6 +3,7 @@ import {
   assembleAcu,
   assembleAcuCycles,
   assembleCollection,
+  assembleCredits,
   assembleCosts,
   assembleQuotas,
   assembleSpendBuckets,
@@ -66,6 +67,8 @@ function overviewWith(overrides: Partial<SubscriptionsOverview>): SubscriptionsO
     spendBuckets: [],
     acu: [],
     acuCycles: [],
+    credits: [],
+    endDates: {},
     weights: [],
     collection: [],
     weightStatus: { success: null, lastObservationAt: null, stale: true, thresholdSeconds: 600 },
@@ -191,6 +194,38 @@ describe('subscription transformations', () => {
       }),
     )
     expect(groups[0]?.subscriptions[0]?.acuCycle?.resetAt).toBe(1_702_000_000)
+  })
+
+  it('joins Vercel credit balance, lifetime use and token pass reset without inventing a ratio', () => {
+    const credits = assembleCredits(
+      [
+        sample(18.4, { provider: 'vercel', subscription: 'team', kind: 'credits' }),
+        sample(74.1, { provider: 'vercel', subscription: 'team', kind: 'token_pass' }),
+      ],
+      [sample(6.2, { provider: 'vercel', subscription: 'team', kind: 'credits' })],
+      [sample(1_800_000_000, { provider: 'vercel', subscription: 'team', kind: 'token_pass' })],
+    )
+    expect(credits).toEqual([
+      {
+        provider: 'vercel',
+        subscription: 'team',
+        kind: 'credits',
+        balanceUsd: 18.4,
+        usedUsd: 6.2,
+        resetAt: null,
+      },
+      {
+        provider: 'vercel',
+        subscription: 'team',
+        kind: 'token_pass',
+        balanceUsd: 74.1,
+        usedUsd: null,
+        resetAt: 1_800_000_000,
+      },
+    ])
+    const groups = groupOverview(overviewWith({ credits }))
+    expect(groups.map((group) => group.slug)).toEqual(['vercel'])
+    expect(groups[0]?.subscriptions[0]?.credits).toHaveLength(2)
   })
 
   it('keeps zero weights and marks collection freshness per subscription', () => {
@@ -613,6 +648,8 @@ describe('current subscription labels and history deduplication', () => {
     expect(subscriptionDisplayName('devin', 'default')).toBe('Compte principal')
     expect(subscriptionDisplayName('devin', 'b')).toBe('B')
     expect(subscriptionDisplayName('devin', 'r')).toBe('R')
+    expect(providerLabel('vercel')).toBe('Vercel')
+    expect(subscriptionDisplayName('vercel', 'team')).toBe('Équipe')
     expect(subscriptionDisplayName('opencode', 'inconnu')).toBe('inconnu')
   })
 

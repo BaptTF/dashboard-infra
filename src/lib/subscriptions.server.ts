@@ -1,8 +1,11 @@
 import { historyRangeStart, normalizeHistoryRange, normalizeQuotaWindow } from './dates'
+import { subscriptionJoinKey } from './providers'
+import { subscriptionEnds } from './subscription-ends.server'
 import {
   assembleAcu,
   assembleAcuCycles,
   assembleCollection,
+  assembleCredits,
   assembleCosts,
   assembleQuotas,
   assembleSpendBuckets,
@@ -56,6 +59,8 @@ export async function fetchSubscriptionsOverview(
     spendBuckets: [],
     acu: [],
     acuCycles: [],
+    credits: [],
+    endDates: {},
     weights: [],
     collection: [],
     weightStatus: {
@@ -68,6 +73,8 @@ export async function fetchSubscriptionsOverview(
   }
   if (!client || !config.configured) return empty
 
+  const endsAt = subscriptionEnds(now, env)
+  const endDates: Record<string, string> = {}
   const queries = buildSubscriptionQueries()
   const keys = Object.keys(queries) as SubscriptionMetricKey[]
   const settled = await Promise.allSettled(keys.map((key) => client.query(queries[key])))
@@ -80,7 +87,12 @@ export async function fetchSubscriptionsOverview(
     if (!key) return
     if (result.status === 'fulfilled') {
       fulfilled += 1
-      samples[key] = result.value
+      samples[key] = result.value.filter(({ labels: { provider, subscription } }) => {
+        const end = endsAt(provider, subscription)
+        if (end === 'disabled') return false
+        if (end) endDates[subscriptionJoinKey(provider, subscription)] = end
+        return true
+      })
     } else {
       samples[key] = []
       errors[key] = errorMessage(result.reason)
@@ -109,6 +121,7 @@ export async function fetchSubscriptionsOverview(
   const spendBuckets = assembleSpendBuckets(samples.spend, samples.spendLimit)
   const acu = assembleAcu(samples.acuConsumed)
   const acuCycles = assembleAcuCycles(samples.acuCycleStart, samples.acuCycleReset)
+  const credits = assembleCredits(samples.creditBalance, samples.creditUsed, samples.creditReset)
   const weights = assembleWeights(samples.keyWeight)
   const collection = assembleCollection(
     {
@@ -136,6 +149,8 @@ export async function fetchSubscriptionsOverview(
     spendBuckets,
     acu,
     acuCycles,
+    credits,
+    endDates,
     weights,
     collection,
     weightStatus,
@@ -168,6 +183,7 @@ export async function fetchQuotaHistory(
   config: PrometheusConfig,
   input: { window?: string; range?: string },
   now = new Date(),
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<QuotaHistory> {
   const window = normalizeQuotaWindow(input.window)
   const range = normalizeHistoryRange(input.range)
@@ -186,6 +202,7 @@ export async function fetchQuotaHistory(
   if (!client || !config.configured) return base
 
   try {
+    const endsAt = subscriptionEnds(now, env)
     const rows = await client.queryRange(
       quotaHistoryQuery(window),
       Math.floor(from.getTime() / 1000),
@@ -194,6 +211,7 @@ export async function fetchQuotaHistory(
     )
     const raw: QuotaHistorySeries[] = []
     for (const row of rows) {
+      if (endsAt(row.labels.provider, row.labels.subscription) === 'disabled') continue
       const rowWindow = historyWindow(row.labels.window ?? '')
       if (!rowWindow) continue
       const points = row.points.filter((point) => point.value >= 0)

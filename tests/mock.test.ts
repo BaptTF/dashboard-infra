@@ -56,7 +56,7 @@ describe('deterministic Prometheus mock', () => {
     expect(
       weights.some((row) => row.metric.subscription === 'Main' && row.metric.key === 'main-02'),
     ).toBe(true)
-    expect(vector(instant('ai_usage_collection_success')).length).toBe(6)
+    expect(vector(instant('ai_usage_collection_success')).length).toBe(7)
     const weightsStatus = vector(instant('bifrost_weight_sidecar_observation_success'))
     expect(weightsStatus[0]?.value[1]).toBe('1')
   })
@@ -92,13 +92,13 @@ describe('deterministic Prometheus mock', () => {
 
     // Collection is per subscription; one OpenCode key fails, the others stay healthy.
     const success = vector(instant('ai_usage_collection_success'))
-    expect(success).toHaveLength(6)
+    expect(success).toHaveLength(7)
     expect(success.every((row) => typeof row.metric.subscription === 'string')).toBe(true)
     expect(
       success
         .filter((row) => row.metric.provider === 'opencode')
         .map((row) => row.metric.subscription),
-    ).toEqual(['main', 'r', 'a', 'n'])
+    ).toEqual(['main', 'r', 'b', 'n'])
     expect(success.find((row) => row.metric.subscription === 'r')?.value[1]).toBe('0')
     expect(success.find((row) => row.metric.subscription === 'main')?.value[1]).toBe('1')
 
@@ -113,6 +113,15 @@ describe('deterministic Prometheus mock', () => {
     expect(
       vector(instant('ai_usage_spend_usd')).every((row) => row.metric.provider === 'cursor'),
     ).toBe(true)
+
+    const balances = vector(instant('ai_usage_credit_balance_usd'))
+    expect(balances.map((row) => row.metric.kind).sort()).toEqual(['credits', 'token_pass'])
+    expect(vector(instant('ai_usage_credit_used_usd')).map((row) => row.metric.kind)).toEqual([
+      'credits',
+    ])
+    expect(
+      vector(instant('ai_usage_credit_reset_timestamp_seconds')).map((row) => row.metric.kind),
+    ).toEqual(['token_pass'])
   })
 
   it('serves rolling_5h and daily history without filtering them', () => {

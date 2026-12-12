@@ -72,7 +72,9 @@ export function Table({
 }
 
 export function TableHeader({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead className={cn('[&_tr]:border-b', className)} {...props} />
+  return (
+    <thead className={cn('bg-surface-raised border-t [&_tr]:border-b', className)} {...props} />
+  )
 }
 
 export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
@@ -101,7 +103,7 @@ export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCel
   return (
     <th
       className={cn(
-        'text-muted-foreground h-9 px-2.5 text-left align-middle text-[11px] font-medium tracking-wide whitespace-nowrap',
+        'text-muted-foreground h-10 px-3 text-left align-middle text-xs font-medium whitespace-nowrap sm:px-5',
         className,
       )}
       {...props}
@@ -110,7 +112,7 @@ export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCel
 }
 
 export function TableCell({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn('px-2.5 py-2.5 align-middle', className)} {...props} />
+  return <td className={cn('px-3 py-3 align-middle sm:px-5', className)} {...props} />
 }
 
 /** First cell of a data row; keeps the row associated with its label. */
@@ -118,7 +120,7 @@ export function TableRowHeader({ className, ...props }: ThHTMLAttributes<HTMLTab
   return (
     <th
       scope="row"
-      className={cn('px-2.5 py-2.5 text-left align-middle font-normal', className)}
+      className={cn('px-3 py-3 text-left align-middle font-normal sm:px-5', className)}
       {...props}
     />
   )

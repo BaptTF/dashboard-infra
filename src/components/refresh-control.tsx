@@ -27,7 +27,8 @@ export function RefreshControl({
   return (
     <div className={cn('flex items-center gap-2', className)}>
       <Button
-        variant="outline"
+        variant={compact ? 'ghost' : 'outline'}
+        className={compact ? 'text-muted-foreground hover:text-foreground' : undefined}
         size={compact ? 'icon' : 'sm'}
         onClick={refresh}
         disabled={isFetching > 0}

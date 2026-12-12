@@ -12,24 +12,15 @@ test('facturation shows the monthly price, the yearly price, one-time purchases,
   )
   await expect(page.getByRole('group', { name: 'Période des charges' })).toHaveCount(0)
 
-  const monthly = page
-    .getByText('Par mois', { exact: true })
-    .locator('xpath=ancestor::div[contains(@class,"rounded")]')
-    .first()
+  const monthly = page.getByRole('link', { name: /^Par mois/ })
   await expect(monthly).toContainText('20,50')
   await expect(monthly).toContainText('10,00')
 
-  const annual = page
-    .getByText('Par an', { exact: true })
-    .locator('xpath=ancestor::div[contains(@class,"rounded")]')
-    .first()
+  const annual = page.getByRole('link', { name: /^Par an/ })
   await expect(annual).toContainText('4,20')
   await expect(annual).not.toContainText('20,50')
 
-  const oneTime = page
-    .getByText('Achats ponctuels', { exact: true })
-    .locator('xpath=ancestor::div[contains(@class,"rounded")]')
-    .first()
+  const oneTime = page.getByRole('link', { name: /^Achats ponctuels/ })
   await expect(oneTime).not.toContainText('4,20')
   await expect(oneTime).not.toContainText('10,00')
   await expect(oneTime).not.toContainText('12,50')
@@ -69,4 +60,13 @@ test('facturation shows the monthly price, the yearly price, one-time purchases,
   await expect(invoices).toContainText('DNS')
   await expect(invoices.getByText('7,00 €')).toHaveCount(2)
   await expect(invoices).not.toContainText('Hetzner')
+  const provider = page.getByRole('combobox', { name: 'Filtrer les factures par fournisseur' })
+  await provider.selectOption('cloudflare')
+  const rows = page.getByRole('table', { name: 'Toutes les factures' })
+  await expect(rows).not.toContainText('Contabo')
+  await expect(rows).toContainText('Cloudflare')
+  await expect(invoices).not.toContainText('26,20')
+  await provider.selectOption('')
+  await expect(rows).toContainText('Contabo')
+  await expect(invoices).toContainText('26,20')
 })

@@ -7,7 +7,7 @@ import { usePublishFreshness } from '~/components/freshness'
 import { PartialErrors } from '~/components/partial-errors'
 import { PageSkeleton, QueryState } from '~/components/query-state'
 import { StatusBanner } from '~/components/status-banner'
-import { ProviderCard } from '~/components/subscriptions/provider-card'
+import { ProviderList } from '~/components/subscriptions/provider-card'
 import { QuotaHistoryPanel } from '~/components/subscriptions/quota-history-panel'
 import { SubscriptionSummary } from '~/components/subscriptions/subscription-summary'
 import { Badge } from '~/components/ui/badge'
@@ -59,7 +59,8 @@ function SubscriptionsPage() {
     (overview.quotas.length > 0 ||
       overview.costs.length > 0 ||
       overview.spendBuckets.length > 0 ||
-      overview.acu.length > 0),
+      overview.acu.length > 0 ||
+      overview.credits.length > 0),
   )
 
   usePublishFreshness({
@@ -67,7 +68,7 @@ function SubscriptionsPage() {
     lastSuccessAt:
       globalCollection?.lastSuccessAt != null ? globalCollection.lastSuccessAt * 1000 : null,
     stale: anyStale,
-    failed: level === 'failure',
+    failed: overviewQuery.isError || level === 'failure',
     partial: level === 'partial',
     loading: overviewQuery.isPending && overview === undefined,
     source: 'abonnements',
@@ -75,17 +76,17 @@ function SubscriptionsPage() {
 
   return (
     <DashboardPage
-      eyebrow="Supervision"
       title="Abonnements"
-      description="Quotas OpenCode, Cursor et Devin, poids des clés et santé de la collecte. Le feu global suit le maillon le plus faible, jamais une moyenne."
+      badge={
+        overview?.mockMode ? (
+          <Badge variant="muted">
+            <FlaskConical aria-hidden="true" />
+            Démo
+          </Badge>
+        ) : null
+      }
       actions={
         <>
-          {overview?.mockMode ? (
-            <Badge variant="info">
-              <FlaskConical aria-hidden="true" />
-              Mode démonstration
-            </Badge>
-          ) : null}
           <TimeRangePicker
             param="history"
             value={search.history}
@@ -133,10 +134,11 @@ function SubscriptionsPage() {
             data.costs.length > 0 ||
             data.weights.length > 0 ||
             data.spendBuckets.length > 0 ||
-            data.acu.length > 0
+            data.acu.length > 0 ||
+            data.credits.length > 0
 
           return (
-            <div className="space-y-5">
+            <div className="space-y-6 sm:space-y-7">
               <PartialErrors errors={data.errors} />
               {!hasData ? (
                 <EmptyState
@@ -144,27 +146,25 @@ function SubscriptionsPage() {
                   description="Prometheus répond, mais les séries ai_usage_* et bifrost_provider_key_weight sont absentes. Vérifiez la collecte des abonnements et des poids."
                   icon={ShieldAlert}
                 />
-              ) : (
-                <SubscriptionSummary overview={data} />
-              )}
+              ) : null}
 
-              <div className="grid items-start gap-5 xl:grid-cols-2">
-                {groups.map((group) => (
-                  <ProviderCard
-                    key={group.slug}
-                    group={group}
-                    overview={data}
-                    className={group.slug === 'opencode' ? 'xl:col-span-2' : undefined}
-                  />
-                ))}
+              <div
+                className={
+                  data.quotas.length
+                    ? 'grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1.9fr)_minmax(356px,1fr)]'
+                    : undefined
+                }
+              >
+                <QuotaHistoryPanel
+                  query={historyQuery}
+                  window={search.window}
+                  range={search.history}
+                  hasQuotaForWindow={data.quotas.some((quota) => quota.window === search.window)}
+                />
+                {data.quotas.length > 0 && <SubscriptionSummary overview={data} />}
               </div>
 
-              <QuotaHistoryPanel
-                query={historyQuery}
-                window={search.window}
-                range={search.history}
-                hasQuotaForWindow={data.quotas.some((quota) => quota.window === search.window)}
-              />
+              <ProviderList groups={groups} overview={data} />
             </div>
           )
         }}

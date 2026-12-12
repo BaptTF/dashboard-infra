@@ -1,3 +1,5 @@
+import { CalendarDays, CalendarRange, ReceiptText, ShoppingBag } from 'lucide-react'
+import { useState } from 'react'
 import {
   annualCharges,
   billingAccountLabel,
@@ -10,6 +12,7 @@ import {
   totalsByCurrency,
 } from '~/lib/billing'
 import { formatMoney } from '~/lib/format'
+import { formatParisDate } from '~/lib/dates'
 import type { BillingCharge, BillingMonthly, BillingQuality, BillingRate } from '~/lib/types'
 import { DataTable, type DataTableColumn } from '../data-table'
 import { Panel } from '../panel'
@@ -29,7 +32,7 @@ function MoneyStack({ rows }: { rows: { currency: string; amount: number }[] }) 
   const totals = totalsByCurrency(rows)
   if (totals.length === 0) return <>—</>
   return (
-    <span className="flex flex-col gap-0.5">
+    <span className="flex flex-wrap gap-x-4 gap-y-1">
       {totals.map((total) => (
         <span key={total.currency}>{formatMoney(total.amount, total.currency)}</span>
       ))}
@@ -50,9 +53,36 @@ function lineLabel(provider: string, account: string, item: string): string {
 
 function SectionAmount({ rows }: { rows: { currency: string; amount: number }[] }) {
   return (
-    <p className="tnum mb-4 text-2xl leading-none font-semibold tracking-tight">
+    <p className="tnum text-xl leading-none font-semibold tracking-tight">
       <MoneyStack rows={rows} />
     </p>
+  )
+}
+
+const secondary = 'hidden md:table-cell'
+
+function ProviderCell({ row }: { row: BillingCharge | BillingMonthly }) {
+  const charge = 'periodStart' in row
+  return (
+    <div className="space-y-1">
+      <span className="font-medium">{billingProviderLabel(row.provider)}</span>
+      <div className="text-muted-foreground space-y-1 text-xs md:hidden">
+        <p>
+          {billingAccountLabel(row.provider, row.account)} ·{' '}
+          {billingChargeItemLabel(row.provider, row.item)}
+          {row.resource !== row.item ? ` · ${row.resource}` : ''}
+        </p>
+        {charge && (
+          <p>
+            {row.periodStart} → {row.periodEnd}
+          </p>
+        )}
+        <QualityBadge quality={row.quality} />
+      </div>
+      {!charge && row.endsAt && (
+        <p className="text-warning text-xs">Fin le {formatParisDate(row.endsAt)}</p>
+      )}
+    </div>
   )
 }
 
@@ -60,21 +90,27 @@ const monthlyColumns = (rates: BillingRate[]): DataTableColumn<BillingMonthly>[]
   {
     key: 'provider',
     header: 'Fournisseur',
-    cell: (row) => billingProviderLabel(row.provider),
+    cell: (row) => <ProviderCell row={row} />,
   },
   {
     key: 'account',
     header: 'Compte',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => billingAccountLabel(row.provider, row.account),
   },
   {
     key: 'item',
     header: 'Poste',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => billingItemLabel(row.item),
   },
   {
     key: 'quality',
     header: 'Qualité',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => <QualityBadge quality={row.quality} />,
   },
   {
@@ -97,16 +133,20 @@ const chargeColumns = (rates: BillingRate[]): DataTableColumn<BillingCharge>[] =
   {
     key: 'provider',
     header: 'Fournisseur',
-    cell: (row) => billingProviderLabel(row.provider),
+    cell: (row) => <ProviderCell row={row} />,
   },
   {
     key: 'account',
     header: 'Compte',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => billingAccountLabel(row.provider, row.account),
   },
   {
     key: 'item',
     header: 'Poste',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) =>
       row.resource !== row.item
         ? `${billingChargeItemLabel(row.provider, row.item)} · ${row.resource}`
@@ -115,6 +155,8 @@ const chargeColumns = (rates: BillingRate[]): DataTableColumn<BillingCharge>[] =
   {
     key: 'period',
     header: 'Période',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => (
       <span className="tabular-nums">
         {row.periodStart} → {row.periodEnd}
@@ -124,6 +166,8 @@ const chargeColumns = (rates: BillingRate[]): DataTableColumn<BillingCharge>[] =
   {
     key: 'quality',
     header: 'Qualité',
+    className: secondary,
+    headerClassName: secondary,
     cell: (row) => <QualityBadge quality={row.quality} />,
   },
   {
@@ -153,13 +197,41 @@ export function BillingTables({
 }) {
   const annual = annualCharges(charges)
   const oneTime = oneTimeCharges(charges, monthly)
+  const [provider, setProvider] = useState('')
+  const providers = [...new Set(charges.map((charge) => charge.provider))].sort()
+  const filter = providers.includes(provider) ? provider : ''
+  const invoices = filter ? charges.filter((charge) => charge.provider === filter) : charges
+  const sections = [
+    { id: 'mensuel', title: 'Par mois', icon: CalendarDays, rows: monthly },
+    { id: 'annuel', title: 'Par an', icon: CalendarRange, rows: annual },
+    { id: 'ponctuel', title: 'Achats ponctuels', icon: ShoppingBag, rows: oneTime },
+    { id: 'factures', title: 'Factures', icon: ReceiptText, rows: charges },
+  ]
   return (
     <div className="space-y-5">
-      <Panel
-        title="Par mois"
-        description="Tarif en cours. Hetzner est le catalogue, pas une facture déjà payée."
+      <nav
+        className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-5"
+        aria-label="Montants par catégorie"
       >
-        <SectionAmount rows={monthly} />
+        {sections.map(({ id, title, icon: Icon, rows }) => (
+          <a
+            key={id}
+            href={`#${id}`}
+            className="monitoring-panel bg-card hover:border-primary/40 rounded-lg border p-3.5 transition-colors sm:p-5"
+          >
+            <div className="text-muted-foreground mb-3 flex min-h-6 items-center gap-2 text-xs font-medium sm:text-sm">
+              <Icon className="text-primary size-4 shrink-0" aria-hidden="true" />
+              {title}
+            </div>
+            <SectionAmount rows={rows} />
+          </a>
+        ))}
+      </nav>
+      <Panel
+        title={<span id="mensuel">Par mois</span>}
+        description="Tarifs en cours, y compris les estimations du catalogue Hetzner."
+        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
+      >
         <DataTable
           caption="Prix mensuels en cours"
           columns={monthlyColumns(rates)}
@@ -172,10 +244,10 @@ export function BillingTables({
         />
       </Panel>
       <Panel
-        title="Par an"
-        description="DNS Cloudflare, une facture par an. Les années d'avant restent dans Factures."
+        title={<span id="annuel">Par an</span>}
+        description="Dernier renouvellement annuel de chaque compte."
+        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
       >
-        <SectionAmount rows={annual} />
         <DataTable
           caption="Prix annuel en cours"
           columns={chargeColumns(rates)}
@@ -199,10 +271,10 @@ export function BillingTables({
         />
       </Panel>
       <Panel
-        title="Achats ponctuels"
-        description="Factures hors tarif mensuel et hors DNS annuel. Le top-up Vercel est ici."
+        title={<span id="ponctuel">Achats ponctuels</span>}
+        description="Paiements sans abonnement mensuel ou annuel."
+        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
       >
-        <SectionAmount rows={oneTime} />
         <DataTable
           caption="Liste des achats ponctuels"
           columns={chargeColumns(rates)}
@@ -226,14 +298,32 @@ export function BillingTables({
         />
       </Panel>
       <Panel
-        title="Factures"
-        description="Toutes les factures. Le tarif en cours n'est pas ajouté."
+        title={<span id="factures">Factures</span>}
+        description="Cumul des périodes facturées, hors estimations et tarifs en cours."
+        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
+        actions={
+          <div className="flex flex-wrap items-center gap-4">
+            <SectionAmount rows={invoices} />
+            <select
+              aria-label="Filtrer les factures par fournisseur"
+              value={filter}
+              onChange={(event) => setProvider(event.target.value)}
+              className="bg-card h-9 rounded-md border px-3 text-[13px]"
+            >
+              <option value="">Tous les fournisseurs</option>
+              {providers.map((value) => (
+                <option key={value} value={value}>
+                  {billingProviderLabel(value)}
+                </option>
+              ))}
+            </select>
+          </div>
+        }
       >
-        <SectionAmount rows={charges} />
         <DataTable
           caption="Toutes les factures"
           columns={chargeColumns(rates)}
-          rows={charges}
+          rows={invoices}
           getRowId={(row) =>
             [
               row.provider,

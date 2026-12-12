@@ -74,6 +74,7 @@ test('shows Hermes keys as Bifrost keys and offers all-time', async ({ page }) =
   await expect(page).toHaveURL(/window=all/)
   await expect(allTime).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('heading', { name: /Courbe de coût Bifrost/ })).toBeVisible()
+  await page.getByText('Méthode de calcul').click()
   const description = page.getByText(/Coûts reconstruits.*backfill inclus/).first()
   await expect(description).toBeVisible()
   await expect(description).toContainText(/totaux identiques à la somme des points/)
@@ -201,11 +202,7 @@ test('groups the tables by provider and keeps the choice in the URL', async ({ p
 
   await expect(page.getByRole('heading', { name: 'Fournisseurs Bifrost' })).toBeVisible()
   await expect(page.getByText('Regroupement', { exact: true })).toBeVisible()
-  await expect(
-    page.getByText('La courbe Bifrost suit les fournisseurs. Les cartes restent par clé.', {
-      exact: true,
-    }),
-  ).toBeVisible()
+  await expect(page.getByText('Bifrost · coût')).toBeVisible()
   await expect(page.getByText('Barres empilées par fournisseur Bifrost').first()).toBeVisible()
   await expect(page.locator('[data-data-key^="bifrost-1m-hour-provider"]')).toBeVisible()
 

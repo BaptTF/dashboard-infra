@@ -93,10 +93,10 @@ function RootComponent() {
               <div className="flex-1">
                 <Outlet />
               </div>
-              <footer className="text-muted-foreground border-t px-4 py-4 text-[11px] sm:px-6">
-                <div className="mx-auto flex w-full max-w-[1500px] flex-wrap items-center justify-between gap-2">
-                  <p>Prometheus en lecture seule · Paris, courbe Bifrost en UTC</p>
-                  <p className="tnum">Pilotage IA · dashboard-infra</p>
+              <footer className="text-muted-foreground border-t py-5 text-xs">
+                <div className="shell flex flex-wrap items-center justify-between gap-2">
+                  <p>Prometheus · Lecture seule</p>
+                  <p>Heure de Paris · Coûts Bifrost en UTC</p>
                 </div>
               </footer>
             </div>

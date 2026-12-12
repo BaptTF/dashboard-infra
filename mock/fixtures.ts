@@ -103,6 +103,14 @@ interface MockModel {
   }[]
   acu: { provider: string; subscription: string; product: string; consumed: number }[]
   acuCycles: { provider: string; subscription: string; startAt: number; resetAt: number }[]
+  credits: {
+    provider: string
+    subscription: string
+    kind: 'credits' | 'token_pass'
+    balance: number
+    used?: number
+    resetAt?: number
+  }[]
   weights: FixtureWeight[]
   collection: FixtureCollection[]
   weightObservationSuccess: number
@@ -192,7 +200,7 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
     },
     {
       provider: 'opencode',
-      subscription: 'a',
+      subscription: 'b',
       quotas: [
         {
           window: 'monthly',
@@ -338,9 +346,9 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
       // Rolling 5h stays without elapsed/dry days, even in the thresholds case.
       main.quotas[2] = { ...main.quotas[2]!, used: 0.97, severity: 2 }
     }
-    const keyA = subscriptions[2]
-    if (keyA) {
-      keyA.quotas[0] = { ...keyA.quotas[0]!, used: 0.99, dryDays: 5.1, severity: 2 }
+    const stressed = subscriptions[2]
+    if (stressed) {
+      stressed.quotas[0] = { ...stressed.quotas[0]!, used: 0.99, dryDays: 5.1, severity: 2 }
     }
   }
 
@@ -563,7 +571,7 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
     { provider: 'opencode-go', subscription: 'Main', key: 'main-01', weight: 3.2 },
     { provider: 'opencode-go', subscription: 'Main', key: 'main-02', weight: 0 },
     { provider: 'opencode-go', subscription: 'r', key: 'r-01', weight: 1 },
-    { provider: 'opencode-go', subscription: 'a', key: 'a-01', weight: 2 },
+    { provider: 'opencode-go', subscription: 'b', key: 'b-01', weight: 2 },
     { provider: 'opencode-go', subscription: 'n', key: 'n-01', weight: 0.5 },
   ]
   if (scenario === 'longnames') {
@@ -603,7 +611,7 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
     },
     {
       provider: 'opencode',
-      subscription: 'a',
+      subscription: 'b',
       success: stale ? 0 : 1,
       partial: 0,
       lastSuccessAt: stale ? staleSecondsAgo : nowSeconds - 55,
@@ -632,6 +640,14 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
       partial: 0,
       lastSuccessAt: stale ? staleSecondsAgo : nowSeconds - 120,
       duration: 2.1,
+    },
+    {
+      provider: 'vercel',
+      subscription: 'team',
+      success: stale ? 0 : 1,
+      partial: 0,
+      lastSuccessAt: stale ? staleSecondsAgo : nowSeconds - 30,
+      duration: 0.4,
     },
   ]
 
@@ -670,6 +686,22 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
         subscription: 'default',
         startAt: now.getTime() / 1000 - 21.8 * DAY,
         resetAt: now.getTime() / 1000 + 8.2 * DAY,
+      },
+    ],
+    credits: [
+      {
+        provider: 'vercel',
+        subscription: 'team',
+        kind: 'credits',
+        balance: 18.4,
+        used: 6.2,
+      },
+      {
+        provider: 'vercel',
+        subscription: 'team',
+        kind: 'token_pass',
+        balance: 74.1,
+        resetAt: now.getTime() / 1000 + 12 * DAY,
       },
     ],
     weights,
@@ -937,6 +969,44 @@ function subscriptionSamples(model: MockModel, metric: string): PromSample[] {
       value: cycle.resetAt,
     }))
   }
+  if (metric === 'ai_usage_credit_balance_usd') {
+    return model.credits.map((credit) => ({
+      metric: { provider: credit.provider, subscription: credit.subscription, kind: credit.kind },
+      value: credit.balance,
+    }))
+  }
+  if (metric === 'ai_usage_credit_used_usd') {
+    return model.credits.flatMap((credit) =>
+      credit.used == null
+        ? []
+        : [
+            {
+              metric: {
+                provider: credit.provider,
+                subscription: credit.subscription,
+                kind: credit.kind,
+              },
+              value: credit.used,
+            },
+          ],
+    )
+  }
+  if (metric === 'ai_usage_credit_reset_timestamp_seconds') {
+    return model.credits.flatMap((credit) =>
+      credit.resetAt == null
+        ? []
+        : [
+            {
+              metric: {
+                provider: credit.provider,
+                subscription: credit.subscription,
+                kind: credit.kind,
+              },
+              value: credit.resetAt,
+            },
+          ],
+    )
+  }
   if (metric === 'ai_usage_collection_success') {
     return model.collection.map((entry) => ({
       metric: { provider: entry.provider, subscription: entry.subscription },
@@ -988,6 +1058,9 @@ const KNOWN_METRICS = [
   'ai_usage_acu_consumed',
   'ai_usage_acu_cycle_start_timestamp_seconds',
   'ai_usage_acu_cycle_reset_timestamp_seconds',
+  'ai_usage_credit_balance_usd',
+  'ai_usage_credit_used_usd',
+  'ai_usage_credit_reset_timestamp_seconds',
   'ai_usage_collection_success',
   'ai_usage_collection_partial',
   'ai_usage_collection_last_success_timestamp_seconds',

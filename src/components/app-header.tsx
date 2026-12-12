@@ -1,7 +1,6 @@
 import { Link, useRouterState, useSearch } from '@tanstack/react-router'
-import { Activity } from 'lucide-react'
+import { ChartNoAxesColumn, Layers, ReceiptText } from 'lucide-react'
 import { normalizeHistoryRange, normalizeQuotaWindow } from '~/lib/dates'
-import { cn } from '~/lib/utils'
 import { FreshnessBadge } from './freshness'
 import { NavLink } from './nav-link'
 import { RefreshControl } from './refresh-control'
@@ -16,37 +15,40 @@ export function AppHeader() {
   }
 
   return (
-    <header className="bg-background/95 supports-[backdrop-filter]:bg-background/85 sticky top-0 z-40 border-b backdrop-blur">
-      <div className="mx-auto flex min-h-14 w-full max-w-[1500px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6 lg:flex-nowrap">
+    <header className="bg-card/95 sticky top-0 z-40 border-b backdrop-blur-md">
+      <div className="shell flex flex-wrap items-center gap-x-2 lg:h-[68px] lg:flex-nowrap">
         <Link
           to="/"
           search={pathname === '/' ? quotaSearch : { window: 'monthly', history: '1m' }}
-          className={cn(
-            'group focus-visible:ring-ring flex shrink-0 items-center gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none',
-          )}
+          className="flex h-14 shrink-0 items-center gap-2 rounded-lg text-[17px] font-semibold tracking-[-0.04em] sm:gap-2.5 sm:text-lg"
         >
-          <span className="bg-primary text-primary-foreground flex size-8 items-center justify-center rounded-md shadow-xs">
-            <Activity className="size-4" aria-hidden="true" />
-          </span>
-          <span className="flex flex-col leading-none">
-            <span className="text-sm font-semibold tracking-tight">Pilotage IA</span>
-            <span className="text-muted-foreground mt-1 hidden text-[10px] tracking-wide uppercase sm:block">
-              Abonnements, consommation, factures
-            </span>
+          <img src="/favicon.svg" width="34" height="34" alt="" className="size-7 sm:size-[34px]" />
+          <span>
+            Pilotage <span className="text-primary">IA</span>
           </span>
         </Link>
 
         <nav
           aria-label="Navigation principale"
-          className="order-3 flex w-full items-center gap-1 sm:order-none sm:ml-4 sm:w-auto"
+          className="order-3 flex h-11 w-full items-stretch justify-between gap-1 min-[440px]:justify-start min-[440px]:gap-5 sm:gap-8 lg:order-none lg:ml-10 lg:h-full lg:w-auto"
         >
-          <NavLink to="/">Abonnements</NavLink>
-          <NavLink to="/consommation">Consommation</NavLink>
-          <NavLink to="/facturation">Facturation</NavLink>
+          <NavLink to="/">
+            <Layers aria-hidden="true" />
+            Abonnements
+          </NavLink>
+          <NavLink to="/consommation">
+            <ChartNoAxesColumn aria-hidden="true" />
+            Consommation
+          </NavLink>
+          <NavLink to="/facturation">
+            <ReceiptText aria-hidden="true" />
+            Facturation
+          </NavLink>
         </nav>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-0.5 sm:gap-1.5">
           <FreshnessBadge compact />
+          <span className="bg-border mx-2 hidden h-5 w-px sm:block" aria-hidden="true" />
           <RefreshControl compact />
           <ThemeToggle />
         </div>

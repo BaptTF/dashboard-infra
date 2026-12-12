@@ -16,6 +16,7 @@ import {
   type SpendSource,
 } from '~/lib/spend-view'
 import type { SpendReport } from '~/lib/types'
+import { cn } from '~/lib/utils'
 
 export function SpendSummary({ report, source }: { report: SpendReport; source: SpendSource }) {
   const selectedKey = selectedBifrostKey(source)
@@ -60,20 +61,20 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
   if (!showBifrost && !showHermes) return null
 
   return (
-    <div className="grid grid-cols-2 items-stretch gap-2.5 sm:gap-3 xl:grid-cols-4">
+    <div
+      className={cn(
+        'grid grid-cols-2 items-stretch gap-3 lg:gap-5',
+        showHermes ? 'lg:grid-cols-4' : 'md:grid-cols-3',
+      )}
+    >
       {showBifrost ? (
         <>
           <MetricCard
             label="Bifrost · coût"
             value={formatCurrency(bifrost.cost)}
-            hint={
-              selectedKey
-                ? `Clé ${selectedKey} · compteurs Bifrost`
-                : 'Compteurs Bifrost, clés Hermes incluses'
-            }
+            hint={selectedKey ? `Clé ${selectedKey}` : 'Toutes les clés, Hermes inclus'}
             icon={Coins}
-            tone="info"
-            className="h-full p-3.5"
+            tone="primary"
           />
           <MetricCard
             label="Bifrost · tokens"
@@ -81,8 +82,7 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
             valueTitle={`${formatTokensExact(bifrost.tokensIn)} entrée + ${formatTokensExact(bifrost.tokensOut)} sortie`}
             hint={`${formatTokens(bifrost.tokensIn)} entrée · ${formatTokens(bifrost.tokensOut)} sortie`}
             icon={Database}
-            tone="neutral"
-            className="h-full p-3.5"
+            tone="info"
           />
           <MetricCard
             label="Bifrost · cache lu"
@@ -91,7 +91,6 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
             hint={`${formatPercent(cacheShare)} des tokens d’entrée`}
             icon={Zap}
             tone="success"
-            className="h-full p-3.5"
           />
         </>
       ) : null}
@@ -105,10 +104,9 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
                 : 'Hermes · sessions'
           }
           value={formatDecimal(hermesSessions)}
-          hint={`cache ${formatPercent(hermesCache)} · vue distincte, non ajoutée`}
+          hint={`${formatPercent(hermesCache)} de cache · hors cumul`}
           icon={Users}
           tone="warning"
-          className="h-full p-3.5"
         />
       ) : null}
     </div>

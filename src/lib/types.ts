@@ -106,6 +106,7 @@ export interface SubscriptionsOverview {
   acu: AcuUsage[]
   acuCycles: AcuCycle[]
   credits: CreditBalance[]
+  endDates: Record<string, string>
   weights: KeyWeight[]
   collection: CollectionStatus[]
   weightStatus: WeightStatus
@@ -227,6 +228,7 @@ export type BillingQuality = 'declared' | 'invoice' | 'estimate'
 export interface BillingCharge {
   provider: string
   account: string
+  recurring?: boolean
   item: string
   resource: string
   currency: string
@@ -239,6 +241,7 @@ export interface BillingCharge {
 export interface BillingMonthly {
   provider: string
   account: string
+  endsAt?: string | null
   item: string
   resource: string
   currency: string

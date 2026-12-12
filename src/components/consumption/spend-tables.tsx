@@ -325,16 +325,11 @@ export function BifrostTable({
     (row) => !onlyKeys || onlyKeys.includes(row.label),
   )
   const rows = grouping === 'provider' ? groupSpendByProvider(byKey) : byKey
-  const scope =
-    onlyKeys && onlyKeys.length === 1
-      ? grouping === 'provider'
-        ? `Une seule clé (${onlyKeys[0]}) : les fournisseurs classent ses modèles. `
-        : `Vue limitée à la clé ${onlyKeys[0]}. `
-      : 'Toutes les clés, hermes-leo et hermes-lea incluses. '
+  const scope = onlyKeys?.length === 1 ? `Clé ${onlyKeys[0]}.` : 'Clés Hermes incluses.'
   const grouped =
     grouping === 'provider'
-      ? 'Regroupé par fournisseur, du plus coûteux au moins coûteux, avec le rang et la part du coût. '
-      : ''
+      ? 'Regroupé par fournisseur, par coût décroissant.'
+      : 'Dépliez une clé pour voir ses fournisseurs et ses modèles.'
 
   return (
     <Panel
@@ -344,11 +339,7 @@ export function BifrostTable({
           {grouping === 'provider' ? 'Fournisseurs Bifrost' : 'Clés Bifrost'}
         </span>
       }
-      description={`${grouped}${scope}La vue Hermes par personne est une source distincte, jamais ajoutée. ${
-        grouping === 'provider'
-          ? 'La courbe Bifrost suit les fournisseurs. Les cartes restent par clé.'
-          : 'Les cartes et la courbe suivent les clés.'
-      }`}
+      description={`${grouped} ${scope}`}
     >
       {rows.length === 0 ? (
         <EmptyState
@@ -426,11 +417,7 @@ export function HermesTable({
           {heading}
         </span>
       }
-      description={
-        grouping === 'provider'
-          ? `Regroupé par fournisseur, du plus coûteux au moins coûteux. ${description} Le pied compte chaque session de personne une fois. « fournisseur » et « modèle » marquent le décompte de la ligne : ce n'est pas le total de la personne, et ces lignes ne s'ajoutent pas au pied. « détail » ouvre ce décompte.`
-          : `${description} Le pied est le total des personnes, chaque session une fois. « fournisseur » et « modèle » sont le décompte de cette ligne : ils ne s'ajoutent pas à ce total.`
-      }
+      description={`${description} Le total compte chaque session une seule fois.`}
     >
       {rows.length === 0 ? (
         <EmptyState

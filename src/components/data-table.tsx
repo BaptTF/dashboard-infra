@@ -64,11 +64,11 @@ export function DataTable<T>({
 
     return (
       <Fragment key={rowKey}>
-        <TableRow className={cn(depth === 0 ? 'bg-muted/25' : 'bg-background')}>
+        <TableRow className={cn(depth > 0 && 'bg-surface-raised')}>
           {columns.map((column, index) => {
             const className = cn(
               column.align === 'right' && 'text-right',
-              index === 0 && 'min-w-40 sm:min-w-52',
+              index === 0 && getSubRows && 'min-w-40 sm:min-w-52',
               column.className,
             )
             if (index === 0) {
@@ -93,10 +93,10 @@ export function DataTable<T>({
                           aria-hidden="true"
                         />
                       </button>
-                    ) : (
+                    ) : getSubRows ? (
                       <span className="size-9 shrink-0 sm:size-6" aria-hidden="true" />
-                    )}
-                    <div className="min-w-0">{column.cell(row, depth)}</div>
+                    ) : null}
+                    <div className="min-w-0 wrap-anywhere">{column.cell(row, depth)}</div>
                   </div>
                 </TableRowHeader>
               )
@@ -117,7 +117,7 @@ export function DataTable<T>({
 
   return (
     <div className={className}>
-      <p id={captionId} className="text-muted-foreground mb-1.5 text-xs">
+      <p id={captionId} className="sr-only">
         {caption}
       </p>
       <Table scrollLabel={`${caption} — tableau défilable`} labelledBy={captionId}>
