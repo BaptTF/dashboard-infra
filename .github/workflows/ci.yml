@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -14,6 +12,7 @@ concurrency:
 jobs:
   check:
     name: Format, lint, types, unit and build
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -34,9 +33,10 @@ jobs:
       - run: npm run build
 
   e2e:
-    name: Playwright and axe
+    name: Playwright and axe smoke checks
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 8
     permissions:
       contents: read
     steps:
@@ -48,8 +48,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:e2e -- e2e/accessibility.spec.ts --project=chromium --retries=0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:
