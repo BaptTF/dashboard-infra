@@ -8,6 +8,7 @@ export function DashboardPage({
   actions,
   children,
   className,
+  headerClassName,
 }: {
   title: string
   description?: ReactNode
@@ -15,6 +16,7 @@ export function DashboardPage({
   actions?: ReactNode
   children: ReactNode
   className?: string
+  headerClassName?: string
 }) {
   return (
     <main
@@ -25,7 +27,12 @@ export function DashboardPage({
         className,
       )}
     >
-      <div className="mb-5 flex flex-col justify-between gap-4 sm:mb-6 lg:flex-row lg:items-center">
+      <div
+        className={cn(
+          'mb-5 flex flex-col justify-between gap-4 sm:mb-6 lg:flex-row lg:items-center',
+          headerClassName,
+        )}
+      >
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.045em] sm:text-[32px]">

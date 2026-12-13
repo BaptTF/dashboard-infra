@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { FlaskConical } from 'lucide-react'
+import { BillingMode } from '~/components/billing/billing-controls'
 import { BillingTables } from '~/components/billing/billing-view'
 import { DashboardPage } from '~/components/dashboard-page'
 import { usePublishFreshness } from '~/components/freshness'
@@ -9,9 +10,11 @@ import { StatusBanner } from '~/components/status-banner'
 import { Badge } from '~/components/ui/badge'
 import { UpdateIndicator } from '~/components/update-indicator'
 import { billingAccountLabel, billingProviderLabel } from '~/lib/billing'
+import { normalizeBillingSearch, type BillingSearch } from '~/lib/billing-view'
 import { billingReportQueryOptions } from '~/lib/queries'
 
 export const Route = createFileRoute('/facturation')({
+  validateSearch: normalizeBillingSearch,
   loader: async ({ context }) => {
     const request = context.queryClient.prefetchQuery(billingReportQueryOptions())
     if (typeof window === 'undefined') await request
@@ -23,6 +26,11 @@ export const Route = createFileRoute('/facturation')({
 })
 
 function BillingPage() {
+  const search = Route.useSearch()
+  const navigate = Route.useNavigate()
+  function update(changes: BillingSearch) {
+    void navigate({ search: (prev) => ({ ...prev, ...changes }), resetScroll: false })
+  }
   const reportQuery = useQuery(billingReportQueryOptions())
   const report = reportQuery.data
   const failed = report?.sources.filter((source) => !source.success) ?? []
@@ -42,6 +50,7 @@ function BillingPage() {
   return (
     <DashboardPage
       title="Facturation"
+      headerClassName="min-[355px]:flex-row min-[355px]:items-center"
       badge={
         report?.mockMode ? (
           <Badge variant="muted">
@@ -50,12 +59,17 @@ function BillingPage() {
           </Badge>
         ) : null
       }
-      actions={<UpdateIndicator active={reportQuery.isFetching} />}
+      actions={
+        <>
+          <BillingMode search={search} update={update} />
+          <UpdateIndicator active={reportQuery.isFetching} />
+        </>
+      }
     >
       <QueryState
         query={reportQuery}
         ariaLabel="Chargement de la facturation"
-        skeleton={<PageSkeleton cards={4} />}
+        skeleton={<PageSkeleton cards={2} />}
         isEmpty={(data) => data.charges.length === 0 && data.monthly.length === 0}
         emptyTitle="Aucune facturation"
         emptyDescription="L'exporter n'a encore publié ni facture ni prix en cours."
@@ -82,7 +96,7 @@ function BillingPage() {
                   .join(', ')}. Une partie de la source n'a pas de prix.`}
               </StatusBanner>
             ) : null}
-            <BillingTables charges={data.charges} monthly={data.monthly} rates={data.rates} />
+            <BillingTables report={data} search={search} update={update} />
           </div>
         )}
       </QueryState>

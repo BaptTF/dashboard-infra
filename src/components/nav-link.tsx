@@ -62,7 +62,12 @@ export function NavLink({
 
   if (to === '/facturation') {
     return (
-      <Link to="/facturation" aria-current={active ? 'page' : undefined} className={linkClassName}>
+      <Link
+        to="/facturation"
+        search={active ? true : {}}
+        aria-current={active ? 'page' : undefined}
+        className={linkClassName}
+      >
         {content}
       </Link>
     )

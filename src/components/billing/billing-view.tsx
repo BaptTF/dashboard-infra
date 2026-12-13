@@ -1,5 +1,16 @@
-import { CalendarDays, CalendarRange, ReceiptText, ShoppingBag } from 'lucide-react'
+import {
+  ArrowRight,
+  CalendarDays,
+  CalendarRange,
+  ChevronRight,
+  Download,
+  List,
+  ListCollapse,
+} from 'lucide-react'
 import { useState } from 'react'
+import { EmptyState } from '~/components/empty-state'
+import { MetricCard } from '~/components/metric-card'
+import { Button } from '~/components/ui/button'
 import {
   annualCharges,
   billingAccountLabel,
@@ -8,15 +19,30 @@ import {
   billingProviderLabel,
   billingQualityLabel,
   eurosEquivalent,
-  oneTimeCharges,
   totalsByCurrency,
 } from '~/lib/billing'
+import {
+  billingCsv,
+  billingStatement,
+  periodLabel,
+  type BillingSearch,
+  type BillingStatement,
+  type BillingUpdate,
+} from '~/lib/billing-view'
 import { formatMoney } from '~/lib/format'
-import { calendarLabel, formatParisDate, validDay } from '~/lib/dates'
-import type { BillingCharge, BillingMonthly, BillingQuality, BillingRate } from '~/lib/types'
+import { calendarLabel, formatParisDate } from '~/lib/dates'
+import type {
+  BillingCharge,
+  BillingMonthly,
+  BillingQuality,
+  BillingRate,
+  BillingReport,
+} from '~/lib/types'
 import { DataTable, type DataTableColumn } from '../data-table'
 import { Panel } from '../panel'
 import { Badge } from '../ui/badge'
+import { BillingControls } from './billing-controls'
+import { StatementOverview } from './statement-overview'
 
 function qualityVariant(quality: BillingQuality): 'muted' | 'success' | 'warning' {
   if (quality === 'invoice') return 'success'
@@ -32,7 +58,7 @@ function MoneyStack({ rows }: { rows: { currency: string; amount: number }[] }) 
   const totals = totalsByCurrency(rows)
   if (totals.length === 0) return <>—</>
   return (
-    <span className="flex flex-wrap gap-x-4 gap-y-1">
+    <span className="inline-flex flex-wrap gap-x-4 gap-y-1">
       {totals.map((total) => (
         <span key={total.currency}>{formatMoney(total.amount, total.currency)}</span>
       ))}
@@ -51,21 +77,11 @@ function lineLabel(provider: string, account: string, item: string): string {
   return `${billingProviderLabel(provider)} ${billingAccountLabel(provider, account)} ${billingChargeItemLabel(provider, item)}`
 }
 
-function SectionAmount({ rows }: { rows: { currency: string; amount: number }[] }) {
-  return (
-    <p className="tnum text-xl leading-none font-semibold tracking-tight">
-      <MoneyStack rows={rows} />
-    </p>
-  )
-}
-
 const secondary = 'hidden md:table-cell'
 
 function chargePeriod(row: BillingCharge) {
   const { periodStart: from, periodEnd: to } = row
-  return validDay(from) && validDay(to) && from <= to
-    ? calendarLabel({ from, to })
-    : `${from} → ${to}`
+  return calendarLabel({ from, to })
 }
 
 function Resource({ row }: { row: BillingCharge | BillingMonthly }) {
@@ -100,259 +116,333 @@ function ProviderCell({ row }: { row: BillingCharge | BillingMonthly }) {
   )
 }
 
-const monthlyColumns = (rates: BillingRate[]): DataTableColumn<BillingMonthly>[] => [
-  {
-    key: 'provider',
-    header: 'Fournisseur',
-    cell: (row) => <ProviderCell row={row} />,
-  },
-  {
-    key: 'account',
-    header: 'Compte',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => billingAccountLabel(row.provider, row.account),
-  },
-  {
-    key: 'item',
-    header: 'Poste',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => billingItemLabel(row.item),
-  },
-  {
-    key: 'quality',
-    header: 'Qualité',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => <QualityBadge quality={row.quality} />,
-  },
-  {
-    key: 'amount',
-    header: 'Montant',
-    align: 'right',
-    cell: (row) => {
-      const hint = euroHint(row.amount, row.currency, rates)
-      return (
-        <span className="block text-right tabular-nums">
-          {formatMoney(row.amount, row.currency)}
-          {hint ? <span className="text-muted-foreground block text-xs">{hint}</span> : null}
-        </span>
-      )
+function billingColumns<T extends BillingCharge | BillingMonthly>(
+  rates: BillingRate[],
+  showPeriod: boolean,
+): DataTableColumn<T>[] {
+  const columns: DataTableColumn<T>[] = [
+    {
+      key: 'provider',
+      header: 'Fournisseur',
+      cell: (row) => <ProviderCell row={row} />,
     },
-  },
-]
-
-const chargeColumns = (rates: BillingRate[]): DataTableColumn<BillingCharge>[] => [
-  {
-    key: 'provider',
-    header: 'Fournisseur',
-    cell: (row) => <ProviderCell row={row} />,
-  },
-  {
-    key: 'account',
-    header: 'Compte',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => billingAccountLabel(row.provider, row.account),
-  },
-  {
-    key: 'item',
-    header: 'Poste',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => (
-      <>
-        {billingChargeItemLabel(row.provider, row.item)}
-        <Resource row={row} />
-      </>
-    ),
-  },
-  {
-    key: 'period',
-    header: 'Période',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => <span className="tabular-nums">{chargePeriod(row)}</span>,
-  },
-  {
-    key: 'quality',
-    header: 'Qualité',
-    className: secondary,
-    headerClassName: secondary,
-    cell: (row) => <QualityBadge quality={row.quality} />,
-  },
-  {
-    key: 'amount',
-    header: 'Montant',
-    align: 'right',
-    cell: (row) => {
-      const hint = euroHint(row.amount, row.currency, rates)
-      return (
-        <span className="block text-right tabular-nums">
-          {formatMoney(row.amount, row.currency)}
-          {hint ? <span className="text-muted-foreground block text-xs">{hint}</span> : null}
-        </span>
-      )
+    {
+      key: 'account',
+      header: 'Compte',
+      className: secondary,
+      headerClassName: secondary,
+      cell: (row) => billingAccountLabel(row.provider, row.account),
     },
-  },
-]
-
-export function BillingTables({
-  charges,
-  monthly,
-  rates,
-}: {
-  charges: BillingCharge[]
-  monthly: BillingMonthly[]
-  rates: BillingRate[]
-}) {
-  const annual = annualCharges(charges)
-  const oneTime = oneTimeCharges(charges, monthly)
-  const [provider, setProvider] = useState('')
-  const providers = [...new Set(charges.map((charge) => charge.provider))].sort()
-  const filter = providers.includes(provider) ? provider : ''
-  const invoices = filter ? charges.filter((charge) => charge.provider === filter) : charges
-  const sections = [
-    { id: 'mensuel', title: 'Par mois', icon: CalendarDays, rows: monthly },
-    { id: 'annuel', title: 'Par an', icon: CalendarRange, rows: annual },
-    { id: 'ponctuel', title: 'Achats ponctuels', icon: ShoppingBag, rows: oneTime },
-    { id: 'factures', title: 'Factures', icon: ReceiptText, rows: charges },
+    {
+      key: 'item',
+      header: 'Poste',
+      className: secondary,
+      headerClassName: secondary,
+      cell: (row) => (
+        <>
+          {showPeriod ? billingChargeItemLabel(row.provider, row.item) : billingItemLabel(row.item)}
+          <Resource row={row} />
+        </>
+      ),
+    },
   ]
+  if (showPeriod)
+    columns.push({
+      key: 'period',
+      header: 'Période',
+      className: secondary,
+      headerClassName: secondary,
+      cell: (row) =>
+        'periodStart' in row && <span className="tabular-nums">{chargePeriod(row)}</span>,
+    })
+  return [
+    ...columns,
+    {
+      key: 'quality',
+      header: 'Source',
+      className: secondary,
+      headerClassName: secondary,
+      cell: (row) => <QualityBadge quality={row.quality} />,
+    },
+    {
+      key: 'amount',
+      header: 'Montant',
+      align: 'right',
+      cell: (row) => {
+        const hint = euroHint(row.amount, row.currency, rates)
+        return (
+          <span className="block text-right font-semibold whitespace-nowrap tabular-nums">
+            {formatMoney(row.amount, row.currency)}
+            {hint ? (
+              <span className="text-muted-foreground block text-xs font-normal">{hint}</span>
+            ) : null}
+          </span>
+        )
+      },
+    },
+  ]
+}
+
+function billingRowId(row: BillingCharge | BillingMonthly) {
+  const key = [row.provider, row.account, row.item, row.resource, row.currency, row.quality]
+  if ('periodStart' in row) key.push(row.periodStart, row.periodEnd)
+  return key.join(':')
+}
+
+function billingRowLabel(row: BillingCharge | BillingMonthly) {
+  const label = lineLabel(row.provider, row.account, row.item)
+  return 'periodStart' in row ? `${label} ${row.periodEnd}` : label
+}
+
+function BillingRates({ report, update }: { report: BillingReport; update: BillingUpdate }) {
+  const { monthly, rates } = report
+  const annual = annualCharges(report.charges.filter((row) => row.quality !== 'estimate'))
+  const estimates = monthly.filter((row) => row.quality === 'estimate')
+  function history(type: BillingSearch['type']) {
+    return (
+      <Button
+        variant="ghost"
+        className="text-primary px-2 text-[13px]"
+        onClick={() =>
+          update({ period: 'all', view: undefined, provider: undefined, account: undefined, type })
+        }
+      >
+        {type === 'monthly' ? 'Factures mensuelles' : 'Factures annuelles'}
+        <ArrowRight />
+      </Button>
+    )
+  }
   return (
     <div className="space-y-5">
-      <nav
-        className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-5"
-        aria-label="Montants par catégorie"
-      >
-        {sections.map(({ id, title, icon: Icon, rows }) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            className="monitoring-panel bg-card hover:border-primary/40 rounded-lg border p-3.5 transition-colors sm:p-5"
-          >
-            <div className="text-muted-foreground mb-3 flex min-h-6 items-center gap-2 text-xs font-medium sm:text-sm">
-              <Icon className="text-primary size-4 shrink-0" aria-hidden="true" />
-              {title}
-            </div>
-            <SectionAmount rows={rows} />
-          </a>
-        ))}
-      </nav>
+      <div className="grid gap-3 sm:grid-cols-2 sm:gap-5">
+        <MetricCard
+          label="Par mois"
+          icon={CalendarDays}
+          tone="primary"
+          value={<MoneyStack rows={monthly} />}
+          hint={
+            estimates.length ? (
+              <>
+                Dont <MoneyStack rows={estimates} /> de tarifs estimés
+              </>
+            ) : (
+              'Tarifs mensuels actifs'
+            )
+          }
+        />
+        <MetricCard
+          label="Par an"
+          icon={CalendarRange}
+          tone="info"
+          value={<MoneyStack rows={annual} />}
+          hint="Dernier renouvellement des contrats annuels, hors mensualités"
+        />
+      </div>
       <Panel
-        title={<span id="mensuel">Par mois</span>}
-        description="Tarifs en cours, y compris les estimations du catalogue Hetzner."
+        title={<span id="mensuel">Tarifs mensuels</span>}
+        description="Les estimations du catalogue ne sont pas des factures."
+        actions={history('monthly')}
         contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
       >
         <DataTable
           caption="Prix mensuels en cours"
-          columns={monthlyColumns(rates)}
+          columns={billingColumns<BillingMonthly>(rates, false)}
           rows={monthly}
-          getRowId={(row) =>
-            [row.provider, row.account, row.item, row.resource, row.currency, row.quality].join(':')
-          }
-          getRowLabel={(row) => lineLabel(row.provider, row.account, row.item)}
+          getRowId={billingRowId}
+          getRowLabel={billingRowLabel}
           emptyLabel="Aucun prix en cours"
         />
       </Panel>
       <Panel
-        title={<span id="annuel">Par an</span>}
-        description="Dernier renouvellement annuel de chaque compte."
+        title={<span id="annuel">Tarifs annuels</span>}
+        actions={history('annual')}
         contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
       >
         <DataTable
           caption="Prix annuel en cours"
-          columns={chargeColumns(rates)}
+          columns={billingColumns<BillingCharge>(rates, true)}
           rows={annual}
-          getRowId={(row) =>
-            [
-              row.provider,
-              row.account,
-              row.item,
-              row.resource,
-              row.currency,
-              row.quality,
-              row.periodStart,
-              row.periodEnd,
-            ].join(':')
-          }
-          getRowLabel={(row) =>
-            `${lineLabel(row.provider, row.account, row.item)} ${row.periodEnd}`
-          }
+          getRowId={billingRowId}
+          getRowLabel={billingRowLabel}
           emptyLabel="Aucun prix annuel"
         />
       </Panel>
+    </div>
+  )
+}
+
+function download(rows: BillingCharge[], period: string) {
+  const url = URL.createObjectURL(
+    new Blob(['\uFEFF', billingCsv(rows)], { type: 'text/csv;charset=utf-8' }),
+  )
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `factures-${period === 'all' ? 'historique' : period}.csv`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function InvoiceTable({
+  rows,
+  rates,
+  caption,
+}: {
+  rows: BillingCharge[]
+  rates: BillingRate[]
+  caption: string
+}) {
+  return (
+    <DataTable
+      caption={caption}
+      columns={billingColumns<BillingCharge>(rates, true)}
+      rows={rows}
+      getRowId={billingRowId}
+      getRowLabel={billingRowLabel}
+    />
+  )
+}
+
+function MonthlyStatements({
+  statements,
+  rates,
+  update,
+}: {
+  statements: BillingStatement['statements']
+  rates: BillingRate[]
+  update: BillingUpdate
+}) {
+  return (
+    <div className="divide-y border-t">
+      {statements.map(([month, rows]) => {
+        const providers = [...new Set(rows.map((row) => billingProviderLabel(row.provider)))]
+        return (
+          <details key={month} className="group">
+            <summary className="hover:bg-muted/50 group-open:bg-surface-raised flex items-center gap-2 px-4 py-3.5 text-sm sm:gap-4 sm:px-6">
+              <ChevronRight
+                className="text-muted-foreground size-4 shrink-0 transition-transform group-open:rotate-90"
+                aria-hidden="true"
+              />
+              <span className="shrink-0 sm:min-w-44">
+                <span className="block font-medium first-letter:uppercase">
+                  {periodLabel(month)}
+                </span>
+                <span className="text-muted-foreground text-xs">
+                  {rows.length} facture{rows.length > 1 && 's'}
+                </span>
+              </span>
+              <span className="text-muted-foreground hidden truncate text-[13px] sm:block">
+                {providers.join(' · ')}
+              </span>
+              <span className="tnum ml-auto text-right font-semibold [&>span]:justify-end">
+                <MoneyStack rows={rows} />
+              </span>
+            </summary>
+            <InvoiceTable rows={rows} rates={rates} caption={`Factures · ${periodLabel(month)}`} />
+            <div className="flex justify-end border-t px-3 py-1">
+              <Button
+                variant="ghost"
+                className="text-primary text-[13px]"
+                onClick={() => update({ period: month })}
+              >
+                Analyser {periodLabel(month)} <ArrowRight />
+              </Button>
+            </div>
+          </details>
+        )
+      })}
+    </div>
+  )
+}
+
+export function BillingTables({
+  report,
+  search,
+  update,
+}: {
+  report: BillingReport
+  search: BillingSearch
+  update: BillingUpdate
+}) {
+  const [flat, setFlat] = useState(false)
+  if (search.view === 'rates') return <BillingRates report={report} update={update} />
+  const view = billingStatement(report, search)
+  const { period, rows, latest, statements } = view
+  const select: BillingUpdate = (changes) => update({ period, ...changes })
+  if (!view.providers.length)
+    return (
+      <EmptyState
+        title="Pas encore de facture"
+        description="Les tarifs en cours ne sont pas ajoutés aux montants facturés."
+        action={
+          <Button variant="outline" onClick={() => update({ view: 'rates' })}>
+            Voir les tarifs
+          </Button>
+        }
+      />
+    )
+  return (
+    <div className="space-y-4 sm:space-y-5">
+      <BillingControls view={view} search={search} update={select} />
+      <StatementOverview view={view} search={search} update={select} />
       <Panel
-        title={<span id="ponctuel">Achats ponctuels</span>}
-        description="Paiements sans abonnement mensuel ou annuel."
-        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
-      >
-        <DataTable
-          caption="Liste des achats ponctuels"
-          columns={chargeColumns(rates)}
-          rows={oneTime}
-          getRowId={(row) =>
-            [
-              row.provider,
-              row.account,
-              row.item,
-              row.resource,
-              row.currency,
-              row.quality,
-              row.periodStart,
-              row.periodEnd,
-            ].join(':')
-          }
-          getRowLabel={(row) =>
-            `${lineLabel(row.provider, row.account, row.item)} ${row.periodEnd}`
-          }
-          emptyLabel="Aucun achat ponctuel"
-        />
-      </Panel>
-      <Panel
-        title={<span id="factures">Factures</span>}
-        description="Cumul des périodes facturées, hors estimations et tarifs en cours."
-        contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
+        title={
+          <span id="factures" className="flex items-center gap-2">
+            Factures <Badge variant="muted">{rows.length}</Badge>
+          </span>
+        }
+        description={`${periodLabel(period)} · Par ${search.basis === 'start' ? 'début' : 'fin'} de période, hors estimations.`}
+        contentClassName={rows.length ? 'px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0' : ''}
         actions={
-          <div className="flex flex-wrap items-center gap-4">
-            <SectionAmount rows={invoices} />
-            <select
-              aria-label="Filtrer les factures par fournisseur"
-              value={filter}
-              onChange={(event) => setProvider(event.target.value)}
-              className="bg-card h-9 rounded-md border px-3 text-[13px]"
+          <>
+            {statements.length > 1 && (
+              <Button variant="ghost" size="sm" onClick={() => setFlat(!flat)}>
+                {flat ? <ListCollapse /> : <List />}
+                {flat ? 'Par mois' : 'Liste complète'}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!rows.length}
+              onClick={() => download(rows, period)}
             >
-              <option value="">Tous les fournisseurs</option>
-              {providers.map((value) => (
-                <option key={value} value={value}>
-                  {billingProviderLabel(value)}
-                </option>
-              ))}
-            </select>
-          </div>
+              <Download />
+              Exporter en CSV
+            </Button>
+          </>
         }
       >
-        <DataTable
-          caption="Toutes les factures"
-          columns={chargeColumns(rates)}
-          rows={invoices}
-          getRowId={(row) =>
-            [
-              row.provider,
-              row.account,
-              row.item,
-              row.resource,
-              row.currency,
-              row.quality,
-              row.periodStart,
-              row.periodEnd,
-            ].join(':')
-          }
-          getRowLabel={(row) =>
-            `${lineLabel(row.provider, row.account, row.item)} ${row.periodEnd}`
-          }
-          emptyLabel="Aucune facture"
-        />
+        {statements.length > 1 && !flat ? (
+          <MonthlyStatements statements={statements} rates={report.rates} update={select} />
+        ) : rows.length ? (
+          <InvoiceTable rows={rows} rates={report.rates} caption="Factures du relevé" />
+        ) : (
+          <EmptyState
+            title="Aucune facture pour cette sélection"
+            description="Un mois sans relevé ne signifie pas que la dépense est nulle."
+            action={
+              latest ? (
+                <Button variant="outline" onClick={() => select({ period: latest })}>
+                  Voir {periodLabel(latest)}
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    select({
+                      period: 'all',
+                      provider: undefined,
+                      account: undefined,
+                      type: undefined,
+                    })
+                  }
+                >
+                  Voir toutes les factures
+                </Button>
+              )
+            }
+          />
+        )}
       </Panel>
     </div>
   )

@@ -1,3 +1,4 @@
+import { validDay } from './dates'
 import { subscriptionDisplayName } from './providers'
 import type {
   BillingCharge,
@@ -10,7 +11,6 @@ import type {
 
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,62}$/
 const CURRENCY = /^[A-Z]{3}$/
-const DATE = /^\d{4}-\d{2}-\d{2}$/
 const QUALITIES = new Set<BillingQuality>(['declared', 'invoice', 'estimate'])
 
 /** Drop scrape identity so two Prometheus replicas collapse before comparison. */
@@ -134,13 +134,13 @@ function field(sample: MetricSample, name: string): string {
   return (sample.labels[name] ?? '').trim()
 }
 
-function role(value: string): string | null {
-  return LABEL.test(value) ? value : null
+export function billingRole(value: unknown): string | null {
+  return typeof value === 'string' && LABEL.test(value) ? value : null
 }
 
 /** Declared labels are chosen by us. A long digit run is an instance id. */
 function declaredRole(value: string): string | null {
-  const parsed = role(value)
+  const parsed = billingRole(value)
   if (!parsed || /[0-9]{5,}/.test(parsed)) return null
   return parsed
 }
@@ -153,24 +153,18 @@ function quality(value: string): BillingQuality | null {
   return QUALITIES.has(value as BillingQuality) ? (value as BillingQuality) : null
 }
 
-function day(value: string): string | null {
-  if (!DATE.test(value)) return null
-  const parsed = Date.parse(`${value}T00:00:00Z`)
-  return Number.isFinite(parsed) ? value : null
-}
-
 export function assembleCharges(samples: MetricSample[]): BillingCharge[] {
   const seen = new Map<string, BillingCharge>()
   for (const sample of samples) {
     const kind = quality(field(sample, 'quality'))
-    const identify = kind === 'declared' ? declaredRole : role
+    const identify = kind === 'declared' ? declaredRole : billingRole
     const provider = identify(field(sample, 'provider'))
     const account = identify(field(sample, 'account'))
     const item = identify(field(sample, 'item'))
     const resource = identify(field(sample, 'resource'))
     const currency = field(sample, 'currency')
-    const periodStart = day(field(sample, 'period_start'))
-    const periodEnd = day(field(sample, 'period_end'))
+    const periodStart = field(sample, 'period_start')
+    const periodEnd = field(sample, 'period_end')
     const amount = money(sample.value)
     if (
       !provider ||
@@ -179,8 +173,9 @@ export function assembleCharges(samples: MetricSample[]): BillingCharge[] {
       !resource ||
       !CURRENCY.test(currency) ||
       !kind ||
-      !periodStart ||
-      !periodEnd ||
+      !validDay(periodStart) ||
+      !validDay(periodEnd) ||
+      periodStart > periodEnd ||
       amount == null
     ) {
       continue
@@ -209,7 +204,7 @@ export function assembleMonthly(samples: MetricSample[]): BillingMonthly[] {
   const seen = new Map<string, BillingMonthly>()
   for (const sample of samples) {
     const kind = quality(field(sample, 'quality'))
-    const identify = kind === 'declared' ? declaredRole : role
+    const identify = kind === 'declared' ? declaredRole : billingRole
     const provider = identify(field(sample, 'provider'))
     const account = identify(field(sample, 'account'))
     const item = identify(field(sample, 'item'))
@@ -269,8 +264,8 @@ export function assembleSources(
   )
   const seen = new Map<string, BillingSource>()
   for (const sample of success) {
-    const provider = role(field(sample, 'provider'))
-    const account = role(field(sample, 'account'))
+    const provider = billingRole(field(sample, 'provider'))
+    const account = billingRole(field(sample, 'account'))
     if (!provider || !account) continue
     const key = `${provider}\u0000${account}`
     const last = lastByKey.get(key) ?? null
@@ -303,18 +298,26 @@ export interface BillingMonthTotal {
  * The current price is not a charge and must not be passed here.
  */
 export function chargesByMonth(charges: BillingCharge[]): BillingMonthTotal[] {
-  const rows = new Map<string, { currency: string; amount: number }[]>()
-  for (const charge of charges) {
-    const end = day(charge.periodEnd)
-    if (!end) continue
-    const month = end.slice(0, 7)
-    const bucket = rows.get(month) ?? []
-    bucket.push({ currency: charge.currency, amount: charge.amount })
-    rows.set(month, bucket)
-  }
-  return [...rows.entries()]
-    .sort((a, b) => b[0].localeCompare(a[0]))
+  return [...chargesByPeriod(charges, 'periodEnd', 7)]
+    .sort(([a], [b]) => b.localeCompare(a))
     .map(([month, bucket]) => ({ month, totals: totalsByCurrency(bucket) }))
+}
+
+export function chargesByPeriod(
+  charges: BillingCharge[],
+  field: 'periodStart' | 'periodEnd',
+  length: 4 | 7,
+) {
+  const rows = new Map<string, BillingCharge[]>()
+  for (const charge of charges) {
+    const date = charge[field]
+    if (!validDay(date)) continue
+    const period = date.slice(0, length)
+    const bucket = rows.get(period) ?? []
+    bucket.push(charge)
+    rows.set(period, bucket)
+  }
+  return rows
 }
 
 const monthLabel = new Intl.DateTimeFormat('fr-FR', {
@@ -382,10 +385,10 @@ export function totalsByCurrency(rows: { currency: string; amount: number }[]): 
   const sums = new Map<string, number>()
   for (const row of rows) {
     if (!CURRENCY.test(row.currency) || !Number.isFinite(row.amount) || row.amount <= 0) continue
-    sums.set(row.currency, (sums.get(row.currency) ?? 0) + row.amount)
+    sums.set(row.currency, (sums.get(row.currency) ?? 0) + Math.round(row.amount * 100))
   }
   return [...sums.entries()]
-    .map(([currency, amount]) => ({ currency, amount }))
+    .map(([currency, cents]) => ({ currency, amount: cents / 100 }))
     .sort(
       (a, b) =>
         currencyRank(a.currency) - currencyRank(b.currency) || a.currency.localeCompare(b.currency),
