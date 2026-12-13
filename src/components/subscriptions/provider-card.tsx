@@ -50,37 +50,27 @@ import type {
 } from '~/lib/types'
 import { cn } from '~/lib/utils'
 
+const providerMarks = {
+  opencode:
+    "h-5 bg-[url('/providers/opencode-light.svg')] dark:bg-[url('/providers/opencode-dark.svg')]",
+  cursor: "h-6 bg-[url('/providers/cursor-light.svg')] dark:bg-[url('/providers/cursor-dark.svg')]",
+  devin: "h-6 bg-[url('/providers/devin-light.svg')] dark:bg-[url('/providers/devin-dark.svg')]",
+}
+
 function ProviderMark({ slug }: { slug: ProviderSlug }) {
   if (slug === 'other') return <Boxes className="size-5" aria-hidden="true" />
-  return (
-    <svg viewBox="0 0 24 24" className="size-6 shrink-0" aria-hidden="true" fill="currentColor">
-      {slug === 'opencode' ? (
-        <>
-          <path fillRule="evenodd" d="M2 2h20v20H2zm4 4v12h12V6z" />
-          <path opacity=".38" d="M9 9h6v6H9z" />
-        </>
-      ) : slug === 'cursor' ? (
-        <>
-          <path d="M12 1 22 6.5 12 12 2 6.5z" opacity=".55" />
-          <path d="M2 6.5 12 12v11L2 17.5z" opacity=".85" />
-          <path d="m22 6.5-10 5.5v11l10-5.5z" />
-          <path d="m2 6.5 15 8.25V9.25L12 6.5Z" className="fill-card" />
-        </>
-      ) : slug === 'vercel' ? (
+  if (slug === 'vercel') {
+    return (
+      <svg viewBox="0 0 24 24" className="size-6 shrink-0" aria-hidden="true" fill="currentColor">
         <path d="M12 2 24 22H0Z" />
-      ) : (
-        <>
-          <rect x="1" y="2" width="22" height="20" rx="8" fill="#408aec" />
-          <path
-            d="M6 14v-4m6 7V7m6 7v-4"
-            fill="none"
-            stroke="#fff"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </>
-      )}
-    </svg>
+      </svg>
+    )
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('w-6 shrink-0 bg-contain bg-center bg-no-repeat', providerMarks[slug])}
+    />
   )
 }
 
