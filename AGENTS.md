@@ -6,3 +6,4 @@ Sauf demande contraire, une modification du dashboard se termine par sa mise en 
 - Réserver Playwright sur GitHub Actions aux besoins ponctuels : lancement manuel de CI, trois contrôles Chromium, un par page. Garder la suite complète en local.
 - Pousser uniquement les changements demandés sur `main`. Pour une livraison applicative, vérifier les contrôles et la publication GHCR dans `Publish container`.
 - Attendre le déploiement Flux et vérifier le digest, la version servie par `/healthz` et `/readyz`, puis le rendu modifié sur ordinateur et mobile.
+- Pour une saisie de factures, comparer le registre privé à la production, appliquer directement les ajouts demandés sans nouvelle confirmation et vérifier les factures et tarifs actifs dans Facturation. Ne pas versionner le relevé ni reconstruire l’image.
