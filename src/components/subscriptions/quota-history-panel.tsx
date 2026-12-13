@@ -18,7 +18,12 @@ import {
 } from '~/components/ui/dropdown-menu'
 import { formatParisDateTime, formatParisDateTimeCompact, quotaWindowLabel } from '~/lib/dates'
 import { formatPercent, historyRangeLabel, quotaLabel } from '~/lib/format'
-import { providerLabel, sharedQuotaThresholds, subscriptionDisplayName } from '~/lib/providers'
+import {
+  normalizeProvider,
+  providerLabel,
+  sharedQuotaThresholds,
+  subscriptionDisplayName,
+} from '~/lib/providers'
 import { mergeQuotaHistorySeries } from '~/lib/subscriptions'
 import type { HistoryRange, QuotaHistory, QuotaHistorySeries, QuotaWindow } from '~/lib/types'
 import type { MetricPoint } from '~/lib/types'
@@ -35,8 +40,15 @@ function seriesId(entry: QuotaHistorySeries): string {
 }
 
 function seriesLabel(entry: QuotaHistorySeries, includeQuota: boolean): string {
+  if (normalizeProvider(entry.provider) === 'antigravity' && entry.subscription === 'personal') {
+    return `${providerLabel(entry.provider)} · ${quotaLabel(entry.quota)}`
+  }
   const base = `${providerLabel(entry.provider)} · ${subscriptionDisplayName(entry.provider, entry.subscription)}`
   return includeQuota ? `${base} · ${quotaLabel(entry.quota)}` : base
+}
+
+function primarySeries(entry: QuotaHistorySeries): boolean {
+  return entry.quota === 'total' || normalizeProvider(entry.provider) === 'antigravity'
 }
 
 function downsample(points: MetricPoint[], maxPoints = 30): MetricPoint[] {
@@ -71,13 +83,14 @@ export function QuotaHistoryPanel({
   const allSeries = data ? mergeQuotaHistorySeries(data.series) : []
   const seriesSignature = allSeries.map(seriesId).sort().join('\u0000')
   const scope = `${window}\u0000${range}\u0000${seriesSignature}`
-  const totals = allSeries.filter((entry) => entry.quota === 'total')
-  const defaultIds = (totals.length ? totals : allSeries).map(seriesId)
+  const primary = allSeries.filter(primarySeries)
+  const hasGroups = primary.some((entry) => entry.quota !== 'total')
+  const defaultIds = (primary.length ? primary : allSeries).map(seriesId)
   const selectedIds = new Set(selection?.scope === scope ? selection.ids : defaultIds)
   const series = allSeries.filter((entry) => selectedIds.has(seriesId(entry)))
-  const detailSeries = allSeries.filter((entry) => entry.quota !== 'total')
+  const detailSeries = allSeries.filter((entry) => !primarySeries(entry))
   const hasDetailSeries = detailSeries.length > 0
-  const withDetails = series.some((entry) => entry.quota !== 'total')
+  const withDetails = series.some((entry) => !primarySeries(entry))
   const setIds = (ids: string[]) => setSelection({ scope, ids })
   const toggleSeries = (id: string) => {
     const next = new Set(selectedIds)
@@ -86,7 +99,7 @@ export function QuotaHistoryPanel({
     setIds([...next])
   }
   const selectAll = () => setIds(allSeries.map(seriesId))
-  const selectTotals = () => setIds(totals.map(seriesId))
+  const selectPrimary = () => setIds(primary.map(seriesId))
   const chartSeries = series.map((entry) => ({
     name: seriesLabel(entry, withDetails),
     points: entry.points.map((point) => ({ x: point.timestamp * 1000, y: point.value })),
@@ -171,10 +184,10 @@ export function QuotaHistoryPanel({
                 <div className="flex gap-1 p-1">
                   <DropdownMenuItem
                     className="flex-1 justify-center px-2"
-                    disabled={totals.length === 0}
-                    onSelect={() => selectTotals()}
+                    disabled={primary.length === 0}
+                    onSelect={selectPrimary}
                   >
-                    Totaux seuls
+                    {hasGroups ? 'Principales' : 'Totaux seuls'}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="flex-1 justify-center px-2"
@@ -184,8 +197,12 @@ export function QuotaHistoryPanel({
                   </DropdownMenuItem>
                 </div>
                 <DropdownMenuSeparator />
-                {totals.length > 0 ? <DropdownMenuLabel>Totaux par clé</DropdownMenuLabel> : null}
-                {totals.map((entry) => {
+                {primary.length > 0 ? (
+                  <DropdownMenuLabel>
+                    {hasGroups ? 'Comptes et groupes de modèles' : 'Totaux par clé'}
+                  </DropdownMenuLabel>
+                ) : null}
+                {primary.map((entry) => {
                   const id = seriesId(entry)
                   return (
                     <DropdownMenuCheckboxItem
@@ -195,7 +212,7 @@ export function QuotaHistoryPanel({
                       onSelect={(event) => event.preventDefault()}
                       className="whitespace-normal"
                     >
-                      {seriesLabel(entry, false)}
+                      {seriesLabel(entry, entry.quota !== 'total')}
                     </DropdownMenuCheckboxItem>
                   )
                 })}

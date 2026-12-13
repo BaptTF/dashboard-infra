@@ -45,6 +45,8 @@ export function QuotaBar({
   provider,
   thresholds,
   compact = false,
+  showLabel = false,
+  disabled = false,
   now,
   className,
 }: {
@@ -60,15 +62,35 @@ export function QuotaBar({
   /** Explicit markers for non-quota bars such as spend buckets. */
   thresholds?: QuotaThresholds
   compact?: boolean
+  showLabel?: boolean
+  disabled?: boolean
   now?: number
   className?: string
 }) {
   const id = useId()
+  if (disabled) {
+    return (
+      <div
+        className={cn(
+          'flex min-h-8 flex-wrap items-baseline justify-between gap-1',
+          compact ? 'text-xs' : 'text-sm',
+        )}
+      >
+        <span className={compact ? 'text-muted-foreground font-normal' : 'font-medium'}>
+          {label}
+        </span>
+        <span className="text-muted-foreground font-normal">Désactivé</span>
+      </div>
+    )
+  }
   const marks = thresholds ?? quotaThresholds(provider, window)
   const warnPercent = Math.round(marks.warn * 100)
   const criticalPercent = Math.round(marks.critical * 100)
   const hasValue = usedRatio != null && Number.isFinite(usedRatio)
   const used = hasValue ? clamp(usedRatio, 0, 1) : 0
+  const pool = normalizeProvider(provider) === 'antigravity'
+  const status =
+    pool && used === 1 ? 'Épuisé' : pool && severity === 0 ? 'Disponible' : severityLabel(severity)
   const showElapsed = window !== 'rolling' && elapsedRatio != null && Number.isFinite(elapsedRatio)
   const elapsed = showElapsed ? clamp(elapsedRatio, 0, 1) : null
   const valueText = hasValue
@@ -80,8 +102,12 @@ export function QuotaBar({
     <div className={cn('min-w-0', className)}>
       {compact ? (
         <div className="tnum flex min-h-5 flex-wrap items-baseline justify-between gap-x-1">
-          <span className="text-muted-foreground text-xs font-normal lg:hidden">{label}</span>
-          <span className="text-[13px] font-semibold" title={severityLabel(severity)}>
+          <span
+            className={cn('text-muted-foreground text-xs font-normal', !showLabel && 'lg:hidden')}
+          >
+            {label}
+          </span>
+          <span className="text-[13px] font-semibold" title={status}>
             {formatPercent(usedRatio)}
           </span>
           {resetAt != null && (
@@ -96,10 +122,10 @@ export function QuotaBar({
         </div>
       ) : (
         <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
-          <div className="min-w-0">
+          <div className={cn('min-w-0', pool && 'flex-1')}>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-sm font-medium">{label}</span>
-              <Badge variant={severityBadge(severity)}>{severityLabel(severity)}</Badge>
+              <Badge variant={severityBadge(severity)}>{status}</Badge>
             </div>
             {hint ? <p className="text-muted-foreground mt-0.5 text-xs">{hint}</p> : null}
           </div>
@@ -121,7 +147,7 @@ export function QuotaBar({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={hasValue ? Math.round(used * 100) : undefined}
-          aria-valuetext={`${valueText} · ${severityLabel(severity)}`}
+          aria-valuetext={`${valueText} · ${status}`}
           className={cn(
             'bg-track relative overflow-hidden rounded-full',
             compact ? 'h-1.5' : 'h-2',

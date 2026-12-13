@@ -57,6 +57,8 @@ export function billingProviderLabel(provider: string): string {
       return 'OpenCode'
     case 'vercel':
       return 'Vercel'
+    case 'antigravity':
+      return 'Antigravity'
     case 'declared':
       return 'Relevé déclaré'
     default:
@@ -66,7 +68,8 @@ export function billingProviderLabel(provider: string): string {
 
 /** Display-only. Raw Prometheus labels stay unchanged. */
 export function billingAccountLabel(provider: string, account: string): string {
-  if (provider === 'opencode') return subscriptionDisplayName(provider, account)
+  if (provider === 'opencode' || provider === 'antigravity')
+    return subscriptionDisplayName(provider, account)
   switch (account) {
     case 'vps':
       return 'VPS'

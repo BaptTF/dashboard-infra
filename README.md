@@ -97,6 +97,7 @@ max without (prometheus_replica, instance, pod, endpoint, service, namespace, co
 | Métrique                                                            | Usage                                                                                    |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `ai_usage_quota_used_ratio{provider,subscription,window,quota}`     | Consommé, ratio 0–1.                                                                     |
+| `ai_usage_quota_disabled`                                           | Limite explicitement désactivée (`1`), sans consommation ni reset.                       |
 | `ai_usage_quota_reset_timestamp_seconds`                            | Reset de la fenêtre.                                                                     |
 | `ai_usage_quota_elapsed_ratio`                                      | Temps écoulé, **informatif**.                                                            |
 | `ai_usage_quota_dry_days`                                           | Jours à sec projetés, **informatif**.                                                    |
@@ -119,6 +120,8 @@ Règles de sévérité respectées : **Cursor et Devin** utilisent le niveau abs
 Les fenêtres `monthly`, `weekly`, `daily` et `rolling` sont affichées séparément, avec des libellés français (`Quota total`, `Forfait inclus`, `API`, `Hors forfait`, `Grok`). Les barres montrent le consommé, le temps écoulé et les repères discrets à 80 % / 95 % ; la fenêtre glissante n'affiche pas de repère de temps écoulé. Les jours à sec signifient **jours projetés sans quota avant le reset** ; ils restent neutres pour Cursor et Devin. Le reset est sur une ligne distincte, avec la date exacte en Europe/Paris et le compte à rebours.
 
 L’historique des quotas partage le **même vocabulaire de période** que la consommation : `Mois en cours`, `3 mois`, `6 mois`, `1 an`, `Depuis le début`. Le sélecteur `Mensuel / Hebdo / Quotidien / Glissant` reste le type de fenêtre de quota, pas une période. Par défaut la courbe affiche **un total par clé** ; le menu « Séries » permet de cocher/décocher chaque clé et d’ajouter les séries incluses/API/hors forfait (« Totaux seuls » / « Tout afficher »). Le glissant est échantillonné à 1 h pour ne pas rater ses cycles de 5 h. Sur mobile, la légende est une liste de boutons accessible et interactive, comme la courbe de coût Bifrost.
+
+**Antigravity** : les réserves `gemini` et `claude_gpt` d'un même abonnement apparaissent séparément dans la carte et par défaut dans l'historique hebdomadaire et glissant (5 h). Les repères sont absolus (70/90 %). Une limite désactivée n'est ni un zéro ni une alerte et ne compte pas dans la synthèse. Seuls les paiements enregistrés sous `antigravity` alimentent « Factures IA ».
 
 La collecte est suivie **par abonnement** : un abonnement OpenCode en échec n'est jamais masqué par les autres. La carte du fournisseur agrège les statuts en gardant le plus dégradé, et le bandeau global suit le maillon le plus faible.
 

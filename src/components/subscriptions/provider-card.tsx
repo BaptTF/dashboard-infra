@@ -25,12 +25,14 @@ import {
   formatCurrency,
   formatDecimal,
   formatNumber,
+  formatPercent,
   formatWeight,
   relativeSince,
   quotaLabel,
 } from '~/lib/format'
 import {
   collectionLevel,
+  normalizeProvider,
   pickWeakestQuota,
   providerLabel,
   QUOTA_WINDOW_ORDER,
@@ -55,6 +57,7 @@ const providerMarks = {
     "h-5 bg-[url('/providers/opencode-light.svg')] dark:bg-[url('/providers/opencode-dark.svg')]",
   cursor: "h-6 bg-[url('/providers/cursor-light.svg')] dark:bg-[url('/providers/cursor-dark.svg')]",
   devin: "h-6 bg-[url('/providers/devin-light.svg')] dark:bg-[url('/providers/devin-dark.svg')]",
+  antigravity: "h-6 bg-[url('/providers/antigravity.svg')]",
 }
 
 function ProviderMark({ slug }: { slug: ProviderSlug }) {
@@ -166,6 +169,11 @@ function coreSubscription(subscription: ProviderSubscription): boolean {
   return subscription.collection != null && subscription.subscription !== 'Abonnement inconnu'
 }
 
+function poolWindowLabel(window: QuotaWindow) {
+  if (window === 'rolling') return '5 h'
+  return window === 'weekly' ? 'Hebdo' : quotaWindowLabel(window)
+}
+
 function SubscriptionDetails({
   subscription,
   weightStale,
@@ -173,6 +181,7 @@ function SubscriptionDetails({
   subscription: ProviderSubscription
   weightStale: boolean
 }) {
+  const grouped = normalizeProvider(subscription.provider) === 'antigravity'
   const totalAcu = subscription.acu.find((acu) => acu.product === 'all')
   const otherAcu = subscription.acu.filter((acu) => acu.product !== 'all')
   // Total, included and API share one monthly billing cycle. Keep the exact
@@ -199,7 +208,13 @@ function SubscriptionDetails({
           {subscription.quotas.map((quota) => (
             <QuotaBar
               key={`${quota.window}-${quota.quota}-${quota.resetAt ?? 'none'}`}
-              label={`${quotaWindowLabel(quota.window)} · ${quotaLabel(quota.quota)}`}
+              label={`${grouped ? poolWindowLabel(quota.window) : quotaWindowLabel(quota.window)} · ${quotaLabel(quota.quota)}`}
+              disabled={quota.disabled}
+              hint={
+                grouped && quota.usedRatio != null
+                  ? `Reste : ${formatPercent(1 - quota.usedRatio)}`
+                  : undefined
+              }
               window={quota.window}
               usedRatio={quota.usedRatio}
               elapsedRatio={quota.elapsedRatio}
@@ -345,7 +360,11 @@ function SubscriptionDetails({
       subscription.acu.length === 0 &&
       subscription.credits.length === 0 &&
       subscription.weights.length === 0 ? (
-        <p className="text-muted-foreground mt-3 text-xs">Aucune métrique pour cet abonnement.</p>
+        <p className="text-muted-foreground mt-3 text-xs">
+          {grouped && !subscription.collection?.lastSuccessAt
+            ? 'Aucun relevé reçu. Vérifiez que la CLI Antigravity est connectée au compte Google sur le serveur de collecte.'
+            : 'Aucune métrique pour cet abonnement.'}
+        </p>
       ) : null}
     </div>
   )
@@ -370,7 +389,9 @@ function needsAttention(subscription: ProviderSubscription) {
   return (
     collectionLevel(subscription.collection) !== 'ok' ||
     subscription.endsAt != null ||
-    subscription.quotas.some((quota) => quota.severity !== 0 || (quota.usedRatio ?? 0) >= 1) ||
+    subscription.quotas.some(
+      (quota) => !quota.disabled && (quota.severity !== 0 || (quota.usedRatio ?? 0) >= 1),
+    ) ||
     subscription.spendBuckets.some((bucket) => (bucket.usedRatio ?? 0) >= 0.8) ||
     subscription.credits.some((credit) => credit.balanceUsd == null || credit.balanceUsd <= 0)
   )
@@ -388,6 +409,34 @@ function accountColumns(subscriptions: ProviderSubscription[]) {
     render: (subscription: ProviderSubscription, now: number) => ReactNode
   }[] = []
   const quotas = subscriptions.flatMap((subscription) => subscription.quotas)
+  // Independent model pools have no account-wide total. Show both limits for
+  // each pool rather than silently picking the worst pool in each window.
+  if (quotas.length && normalizeProvider(subscriptions[0]?.provider) === 'antigravity') {
+    for (const kind of new Set(quotas.map((quota) => quota.quota))) {
+      columns.push({
+        label: quotaLabel(kind),
+        render(subscription, now) {
+          const limits = subscription.quotas.filter((quota) => quota.quota === kind)
+          if (!limits.length) return null
+          return (
+            <div className="space-y-3">
+              {limits.map((quota) => (
+                <QuotaBar
+                  key={quota.window}
+                  {...quota}
+                  compact
+                  showLabel
+                  label={poolWindowLabel(quota.window)}
+                  now={now}
+                />
+              ))}
+            </div>
+          )
+        },
+      })
+    }
+    return columns
+  }
   for (const window of QUOTA_WINDOW_ORDER) {
     const kinds = new Set(
       quotas.filter((quota) => quota.window === window).map((quota) => quota.quota),
@@ -483,11 +532,14 @@ function SubscriptionRow({
   const status = collectionBadge(subscription.collection)
   const name = subscriptionDisplayName(subscription.provider, subscription.subscription)
   const fullName = `${providerLabel(subscription.provider)} · ${name}`
-  const extraRisk = subscription.quotas.filter(
-    (quota) =>
-      (quota.severity === 1 || quota.severity === 2 || (quota.usedRatio ?? 0) >= 1) &&
-      primaryQuota(subscription.quotas, quota.window) !== quota,
-  )
+  const grouped = normalizeProvider(subscription.provider) === 'antigravity'
+  const extraRisk = grouped
+    ? []
+    : subscription.quotas.filter(
+        (quota) =>
+          (quota.severity === 1 || quota.severity === 2 || (quota.usedRatio ?? 0) >= 1) &&
+          primaryQuota(subscription.quotas, quota.window) !== quota,
+      )
   return (
     <div
       data-subscription={subscription.subscription}
@@ -502,6 +554,9 @@ function SubscriptionRow({
         <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 pr-7 lg:col-span-1 lg:block lg:pr-0">
           <div className="min-w-0">
             <h3 className="text-sm font-semibold wrap-anywhere">{name}</h3>
+            {grouped && subscription.quotas.length > 0 && (
+              <p className="text-muted-foreground mt-0.5 text-xs">Part consommée</p>
+            )}
             {subscription.monthlyCostUsd != null && (
               <p className="text-muted-foreground tnum mt-0.5 text-xs">
                 {formatCurrency(subscription.monthlyCostUsd)} / mois

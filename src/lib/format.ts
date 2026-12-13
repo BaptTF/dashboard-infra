@@ -123,6 +123,8 @@ const QUOTA_LABELS: Record<string, string> = {
   'on-demand': 'Hors forfait',
   'hors forfait': 'Hors forfait',
   grok: 'Grok',
+  gemini: 'Gemini',
+  claude_gpt: 'Claude et GPT',
   credits: 'Solde AI Gateway',
   token_pass: 'Token Pass',
 }

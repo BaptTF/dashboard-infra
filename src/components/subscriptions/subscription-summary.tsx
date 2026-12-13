@@ -125,14 +125,15 @@ function QuotaFact({
 }
 
 export function SubscriptionSummary({ overview }: { overview: SubscriptionsOverview }) {
-  const weakest = pickWeakestQuota(overview.quotas)?.quota ?? null
-  const dryDaysQuota = maxDryDaysQuota(overview.quotas)
+  const quotas = overview.quotas.filter((quota) => !quota.disabled)
+  const weakest = pickWeakestQuota(quotas)?.quota ?? null
+  const dryDaysQuota = maxDryDaysQuota(quotas)
   return (
     <Card className="flex min-w-0 flex-col px-4 pt-4 pb-1 sm:px-6 sm:pt-5">
       <h2 className="flex min-h-7 items-center text-base font-semibold tracking-[-0.025em] sm:min-h-[34px]">
         État des quotas
       </h2>
-      <QuotaDistribution quotas={overview.quotas} />
+      <QuotaDistribution quotas={quotas} />
       <QuotaFact
         title="Maillon faible"
         value={formatPercent(weakest?.usedRatio)}

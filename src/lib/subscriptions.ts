@@ -23,6 +23,7 @@ export const SUBSCRIPTION_DEDUPE_MIN = `min without (prometheus_replica, instanc
 
 export const SUBSCRIPTION_METRICS = {
   quotaUsedRatio: 'ai_usage_quota_used_ratio',
+  quotaDisabled: 'ai_usage_quota_disabled',
   quotaResetTimestamp: 'ai_usage_quota_reset_timestamp_seconds',
   quotaElapsedRatio: 'ai_usage_quota_elapsed_ratio',
   quotaDryDays: 'ai_usage_quota_dry_days',
@@ -63,6 +64,7 @@ export function buildSubscriptionQueries(): Record<SubscriptionMetricKey, string
   const m = SUBSCRIPTION_METRICS
   return {
     quotaUsedRatio: deduped(m.quotaUsedRatio),
+    quotaDisabled: deduped(m.quotaDisabled),
     quotaResetTimestamp: deduped(m.quotaResetTimestamp),
     quotaElapsedRatio: deduped(m.quotaElapsedRatio),
     quotaDryDays: deduped(m.quotaDryDays),
@@ -222,18 +224,21 @@ function maxSamples(samples: MetricSample[]): Map<string, MetricSample> {
 
 export function assembleQuotas(input: {
   used: MetricSample[]
+  disabled?: MetricSample[]
   reset: MetricSample[]
   elapsed: MetricSample[]
   dryDays: MetricSample[]
   severity: MetricSample[]
 }): SubscriptionQuota[] {
   const used = maxSamples(input.used)
+  const disabled = maxSamples((input.disabled ?? []).filter((s) => s.value === 1))
   const reset = maxSamples(input.reset)
   const elapsed = maxSamples(input.elapsed)
   const dryDays = maxSamples(input.dryDays)
   const severity = maxSamples(input.severity)
   const keys = new Set([
     ...used.keys(),
+    ...disabled.keys(),
     ...reset.keys(),
     ...elapsed.keys(),
     ...dryDays.keys(),
@@ -243,22 +248,29 @@ export function assembleQuotas(input: {
   const quotas: SubscriptionQuota[] = []
   for (const key of keys) {
     const sample =
-      used.get(key) ?? reset.get(key) ?? elapsed.get(key) ?? dryDays.get(key) ?? severity.get(key)
+      disabled.get(key) ??
+      used.get(key) ??
+      reset.get(key) ??
+      elapsed.get(key) ??
+      dryDays.get(key) ??
+      severity.get(key)
     if (!sample) continue
     const window = quotaWindow(sample)
     if (!window) continue
     // The 5 h rolling window has no period start: never invent elapsed or dry days.
-    const rolling = window === 'rolling'
+    const inactive = disabled.has(key)
+    const noPace = inactive || window === 'rolling'
     quotas.push({
       provider: providerName(sample),
       subscription: subscriptionName(sample),
       window,
       quota: label(sample, 'quota') || 'quota',
-      usedRatio: used.get(key)?.value ?? null,
-      resetAt: reset.get(key)?.value ?? null,
-      elapsedRatio: rolling ? null : (elapsed.get(key)?.value ?? null),
-      dryDays: rolling ? null : (dryDays.get(key)?.value ?? null),
-      severity: parseSeverity(severity.get(key)?.value),
+      ...(inactive && { disabled: true }),
+      usedRatio: inactive ? null : (used.get(key)?.value ?? null),
+      resetAt: inactive ? null : (reset.get(key)?.value ?? null),
+      elapsedRatio: noPace ? null : (elapsed.get(key)?.value ?? null),
+      dryDays: noPace ? null : (dryDays.get(key)?.value ?? null),
+      severity: inactive ? null : parseSeverity(severity.get(key)?.value),
     })
   }
   return quotas

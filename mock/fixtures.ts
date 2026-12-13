@@ -5,7 +5,8 @@ import type { SpendWindow } from '../src/lib/types'
 export type ExporterQuotaWindow = 'monthly' | 'weekly' | 'rolling_5h' | 'daily'
 
 /** Real exporter quota kinds. */
-export type ExporterQuotaKind = 'total' | 'included' | 'api' | 'on_demand' | 'grok'
+export type ExporterQuotaKind =
+  'total' | 'included' | 'api' | 'on_demand' | 'grok' | 'gemini' | 'claude_gpt'
 
 export const MOCK_SCENARIOS = [
   'nominal',
@@ -30,7 +31,8 @@ interface FixtureQuota {
   window: ExporterQuotaWindow
   quota: ExporterQuotaKind
   used: number
-  resetAt: number
+  disabled?: boolean
+  resetAt?: number
   /** Absent on rolling_5h: the exporter cannot derive a period start. */
   elapsed?: number
   /** Absent on rolling_5h, like elapsed. */
@@ -334,6 +336,28 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
           dryDays: 0,
           severity: 0,
         },
+      ],
+    },
+    {
+      provider: 'antigravity',
+      subscription: 'personal',
+      quotas: [
+        {
+          window: 'weekly',
+          quota: 'gemini',
+          used: 0.81,
+          resetAt: now.getTime() / 1000 + DAY,
+          severity: 1,
+        },
+        {
+          window: 'weekly',
+          quota: 'claude_gpt',
+          used: 0.36,
+          resetAt: now.getTime() / 1000 + 3 * DAY,
+          severity: 0,
+        },
+        { window: 'rolling_5h', quota: 'gemini', disabled: true, used: 0.01 },
+        { window: 'rolling_5h', quota: 'claude_gpt', used: 0, severity: 0 },
       ],
     },
   ]
@@ -642,6 +666,14 @@ export function createMockModel(scenario: MockScenario, now = new Date()): MockM
       duration: 2.1,
     },
     {
+      provider: 'antigravity',
+      subscription: 'personal',
+      success: stale ? 0 : 1,
+      partial: 0,
+      lastSuccessAt: stale ? staleSecondsAgo : nowSeconds - 80,
+      duration: 0.01,
+    },
+    {
       provider: 'vercel',
       subscription: 'team',
       success: stale ? 0 : 1,
@@ -880,24 +912,32 @@ function counterSamples(model: MockModel, metric: string, factor: number): PromS
 }
 
 function subscriptionSamples(model: MockModel, metric: string): PromSample[] {
-  const quotas = model.subscriptions.flatMap((subscription) =>
+  const allQuotas = model.subscriptions.flatMap((subscription) =>
     subscription.quotas.map((quota) => ({
       ...quota,
       provider: subscription.provider,
       subscription: subscription.subscription,
     })),
   )
-  const labels = (quota: (typeof quotas)[number]) => ({
+  const labels = (quota: (typeof allQuotas)[number]) => ({
     provider: quota.provider,
     subscription: quota.subscription,
     window: quota.window,
     quota: quota.quota,
   })
+  if (metric === 'ai_usage_quota_disabled') {
+    return allQuotas
+      .filter((quota) => quota.disabled)
+      .map((quota) => ({ metric: labels(quota), value: 1 }))
+  }
+  const quotas = allQuotas.filter((quota) => !quota.disabled)
   if (metric === 'ai_usage_quota_used_ratio') {
     return quotas.map((quota) => ({ metric: labels(quota), value: quota.used }))
   }
   if (metric === 'ai_usage_quota_reset_timestamp_seconds') {
-    return quotas.map((quota) => ({ metric: labels(quota), value: quota.resetAt }))
+    return quotas.flatMap((quota) =>
+      quota.resetAt == null ? [] : [{ metric: labels(quota), value: quota.resetAt }],
+    )
   }
   if (metric === 'ai_usage_quota_elapsed_ratio') {
     // Absent for rolling_5h, like the real exporter.
@@ -1048,6 +1088,7 @@ function subscriptionSamples(model: MockModel, metric: string): PromSample[] {
 
 const KNOWN_METRICS = [
   'ai_usage_quota_used_ratio',
+  'ai_usage_quota_disabled',
   'ai_usage_quota_reset_timestamp_seconds',
   'ai_usage_quota_elapsed_ratio',
   'ai_usage_quota_dry_days',
@@ -1292,7 +1333,7 @@ function quotaHistory(model: MockModel, params: URLSearchParams, query: string):
           : 5 * 3600
   const quotas = model.subscriptions.flatMap((subscription) =>
     subscription.quotas
-      .filter((quota) => quota.window === window)
+      .filter((quota) => quota.window === window && !quota.disabled)
       .map((quota) => ({
         ...quota,
         provider: subscription.provider,
@@ -1300,7 +1341,7 @@ function quotaHistory(model: MockModel, params: URLSearchParams, query: string):
       })),
   )
   const rows = quotas.map((quota) => {
-    const cycleStart = quota.resetAt - cycleLength
+    const cycleStart = (quota.resetAt ?? model.now.getTime() / 1000) - cycleLength
     const currentPhase =
       (((model.now.getTime() / 1000 - cycleStart) % cycleLength) + cycleLength) % cycleLength
     const values: [number, string][] = []

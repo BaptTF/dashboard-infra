@@ -78,6 +78,31 @@ function overviewWith(overrides: Partial<SubscriptionsOverview>): SubscriptionsO
 }
 
 describe('subscription transformations', () => {
+  it('keeps both Antigravity pools in one account and ignores disabled buckets even across a scrape boundary', () => {
+    const labels = { provider: 'antigravity', subscription: 'personal' }
+    const gemini = { ...labels, window: 'rolling_5h', quota: 'gemini' }
+    const shared = { ...gemini, quota: 'claude_gpt' }
+    const quotas = assembleQuotas({
+      used: [sample(1, gemini), sample(0, shared)],
+      disabled: [sample(1, gemini)],
+      reset: [sample(12345, gemini)],
+      elapsed: [],
+      dryDays: [],
+      severity: [sample(2, gemini), sample(0, shared)],
+    })
+    const groups = groupOverview(overviewWith({ quotas }))
+    expect(groups).toHaveLength(1)
+    expect(groups[0]?.meta.name).toBe('Antigravity')
+    expect(groups[0]?.subscriptions).toHaveLength(1)
+    expect(groups[0]?.subscriptions[0]?.quotas).toMatchObject([
+      { disabled: true, quota: 'gemini', usedRatio: null, resetAt: null, severity: null },
+      { quota: 'claude_gpt', usedRatio: 0, resetAt: null, severity: 0 },
+    ])
+    expect(pickWeakestQuota(quotas)?.quota.quota).toBe('claude_gpt')
+    expect(averageUsedRatio(quotas)).toBe(0)
+    expect(quotaThresholds('antigravity', 'weekly')).toEqual({ warn: 0.7, critical: 0.9 })
+  })
+
   it('assembles monthly, weekly, rolling_5h and daily quotas without filtering any window', () => {
     const quotas = assembleQuotas({
       used: [

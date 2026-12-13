@@ -113,6 +113,7 @@ export async function fetchSubscriptionsOverview(
 
   const quotas = assembleQuotas({
     used: samples.quotaUsedRatio,
+    disabled: samples.quotaDisabled,
     reset: samples.quotaResetTimestamp,
     elapsed: samples.quotaElapsedRatio,
     dryDays: samples.quotaDryDays,

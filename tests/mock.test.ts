@@ -56,7 +56,7 @@ describe('deterministic Prometheus mock', () => {
     expect(
       weights.some((row) => row.metric.subscription === 'Main' && row.metric.key === 'main-02'),
     ).toBe(true)
-    expect(vector(instant('ai_usage_collection_success')).length).toBe(7)
+    expect(vector(instant('ai_usage_collection_success')).length).toBe(8)
     const weightsStatus = vector(instant('bifrost_weight_sidecar_observation_success'))
     expect(weightsStatus[0]?.value[1]).toBe('1')
   })
@@ -92,7 +92,7 @@ describe('deterministic Prometheus mock', () => {
 
     // Collection is per subscription; one OpenCode key fails, the others stay healthy.
     const success = vector(instant('ai_usage_collection_success'))
-    expect(success).toHaveLength(7)
+    expect(success).toHaveLength(8)
     expect(success.every((row) => typeof row.metric.subscription === 'string')).toBe(true)
     expect(
       success

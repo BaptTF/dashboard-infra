@@ -80,6 +80,15 @@ describe('AI consumption invoices', () => {
   it('does not invent a price for a day with usage between renewals', () => {
     expect(consumptionInvoices(ledger, { from: '2024-02-10', to: '2024-02-10' })).toEqual([])
   })
+
+  it('only counts recorded Antigravity charges, never a Gemini API estimate or a Google service', () => {
+    const invoice = charge('2024-03-01', 4, { provider: 'antigravity', quality: 'invoice' })
+    const rows = consumptionInvoices(
+      [invoice, { ...invoice, quality: 'estimate' }, { ...invoice, provider: 'google' }],
+      { from: '2024-03-01', to: '2024-03-01' },
+    )
+    expect(rows).toEqual([invoice])
+  })
 })
 
 describe('billing statements', () => {

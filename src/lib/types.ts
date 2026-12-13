@@ -33,6 +33,7 @@ export interface SubscriptionQuota {
   subscription: string
   window: QuotaWindow
   quota: string
+  disabled?: boolean
   usedRatio: number | null
   resetAt: number | null
   elapsedRatio: number | null

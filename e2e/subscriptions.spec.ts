@@ -53,6 +53,38 @@ test('compact subscriptions page keeps weakest link, real quotas and OpenCode we
   )
 })
 
+test('Antigravity separates shared model pools, disabled limits and real zeros without a price', async ({
+  page,
+}) => {
+  await gotoHydrated(page, '/?window=weekly&history=1m')
+  await expect(page.getByRole('heading', { name: /Antigravity/, level: 2 })).toBeVisible()
+  const account = page.locator('[data-subscription="personal"]')
+  const gemini = account.getByRole('group', { name: 'Gemini' })
+  const shared = account.getByRole('group', { name: 'Claude et GPT' })
+  await expect(gemini.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '81')
+  await expect(gemini.getByText('Désactivé')).toBeVisible()
+  await expect(shared.getByRole('progressbar', { name: 'Hebdo' })).toHaveAttribute(
+    'aria-valuenow',
+    '36',
+  )
+  await expect(shared.getByRole('progressbar', { name: '5 h' })).toHaveAttribute(
+    'aria-valuenow',
+    '0',
+  )
+  await account.getByRole('button', { name: /Détails · Antigravity/ }).click()
+  const details = account.locator('> div[id]')
+  await expect(details.getByText(/Reste : 64\s*%/)).toBeVisible()
+  await expect(details.getByText(/Reset le/)).toHaveCount(2)
+  await expect(account).not.toContainText(/1970|\$|€/)
+  const legend = page.getByRole('list', { name: 'Légende des séries' })
+  await expect(legend).toContainText('Antigravity · Gemini')
+  await expect(legend).toContainText('Antigravity · Claude et GPT')
+  await page.getByRole('button', { name: 'Glissant', exact: true }).click()
+  await expect(page.locator('[data-data-key^="quotas-rolling-"]')).toBeVisible()
+  await expect(legend).toContainText('Antigravity · Claude et GPT')
+  await expect(legend).not.toContainText('Antigravity · Gemini')
+})
+
 test('attention filter keeps real incidents and the global picture while details expand', async ({
   page,
 }) => {

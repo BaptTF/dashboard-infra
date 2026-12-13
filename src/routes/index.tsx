@@ -157,7 +157,9 @@ function SubscriptionsPage() {
                   query={historyQuery}
                   window={search.window}
                   range={search.history}
-                  hasQuotaForWindow={data.quotas.some((quota) => quota.window === search.window)}
+                  hasQuotaForWindow={data.quotas.some(
+                    (quota) => !quota.disabled && quota.window === search.window,
+                  )}
                 />
                 {data.quotas.length > 0 && <SubscriptionSummary overview={data} />}
               </div>

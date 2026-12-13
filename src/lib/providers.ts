@@ -11,7 +11,7 @@ import type {
   SubscriptionsOverview,
 } from './types'
 
-export type ProviderSlug = 'opencode' | 'cursor' | 'devin' | 'vercel' | 'other'
+export type ProviderSlug = 'opencode' | 'cursor' | 'devin' | 'antigravity' | 'vercel' | 'other'
 
 export interface ProviderMeta {
   slug: ProviderSlug
@@ -39,6 +39,13 @@ const PROVIDER_META: Record<ProviderSlug, ProviderMeta> = {
     description: 'Quotas disponibles selon l’API (hebdomadaire actuellement), consommation ACU',
     accent: 'var(--chart-3)',
   },
+  antigravity: {
+    slug: 'antigravity',
+    name: 'Antigravity',
+    description:
+      'Chaque groupe de modèles partage un quota hebdomadaire et une limite de 5 h. Les barres indiquent la part consommée.',
+    accent: 'var(--chart-4)',
+  },
   vercel: {
     slug: 'vercel',
     name: 'Vercel',
@@ -57,6 +64,7 @@ export const PROVIDER_ORDER: readonly ProviderSlug[] = [
   'opencode',
   'cursor',
   'devin',
+  'antigravity',
   'vercel',
   'other',
 ]
@@ -68,6 +76,7 @@ export function normalizeProvider(raw: string | null | undefined): ProviderSlug 
   }
   if (value === 'cursor' || value.startsWith('cursor-')) return 'cursor'
   if (value === 'devin' || value === 'codeium' || value.startsWith('devin-')) return 'devin'
+  if (value === 'antigravity') return 'antigravity'
   if (value === 'vercel' || value.startsWith('vercel-')) return 'vercel'
   return 'other'
 }
@@ -131,6 +140,7 @@ export function subscriptionDisplayName(
     if (trimmed.toLowerCase() === 'default') return 'Compte principal'
     return DEVIN_SUBSCRIPTION_LABELS[trimmed.toLowerCase()] ?? trimmed
   }
+  if (slug === 'antigravity' && trimmed === 'personal') return 'Compte personnel'
   if (slug === 'vercel') {
     return VERCEL_SUBSCRIPTION_LABELS[trimmed.toLowerCase()] ?? trimmed
   }
@@ -311,7 +321,15 @@ export function groupOverview(overview: SubscriptionsOverview): ProviderGroup[] 
 export const QUOTA_WINDOW_ORDER: readonly QuotaWindow[] = ['monthly', 'weekly', 'daily', 'rolling']
 
 /** Business order inside one window: total, then its breakdown, then extras. */
-const QUOTA_ORDER = ['total', 'included', 'api', 'on_demand', 'grok'] as const
+const QUOTA_ORDER = [
+  'total',
+  'included',
+  'api',
+  'on_demand',
+  'grok',
+  'gemini',
+  'claude_gpt',
+] as const
 
 const CREDIT_KIND_ORDER = ['credits', 'token_pass'] as const
 
@@ -342,6 +360,7 @@ function quotaSeverityRank(severity: Severity | null): number {
 export function pickWeakestQuota(quotas: SubscriptionQuota[]): WeakestQuota | null {
   if (quotas.length === 0) return null
   const scored = quotas
+    .filter((quota) => !quota.disabled)
     .map((quota) => ({
       quota,
       severity: quota.severity,
@@ -512,7 +531,7 @@ export function quotaThresholds(
   if (slug === 'opencode') {
     return window === 'rolling' ? { warn: 0.7, critical: 0.9 } : { warn: 0.8, critical: 0.95 }
   }
-  if (slug === 'cursor' || slug === 'devin') {
+  if (slug === 'cursor' || slug === 'devin' || slug === 'antigravity') {
     return { warn: 0.7, critical: 0.9 }
   }
   return { warn: 0.8, critical: 0.95 }
@@ -537,6 +556,7 @@ export function sharedQuotaThresholds(
 
 export function quotaSeverityHint(provider: string, window: QuotaWindow): string {
   const slug = normalizeProvider(provider)
+  if (slug === 'antigravity') return 'Niveau absolu du quota du groupe de modèles'
   if (slug === 'cursor' || slug === 'devin') {
     return 'Niveau absolu fourni par l’exporteur ; temps écoulé et jours à sec informatifs'
   }
