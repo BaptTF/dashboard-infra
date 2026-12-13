@@ -30,7 +30,7 @@ import type {
 export const DEDUPE = `max without (prometheus_replica, instance, pod, endpoint, service, namespace, container, job)`
 
 /** Bounded lookback: backfill samples arrive daily, live counters every scrape. */
-export const BIFROST_COST_LOOKBACK = '2d'
+export const BIFROST_COUNTER_LOOKBACK = '2d'
 export const HISTORY_REFERENCE_DAYS = 730
 
 export const BIFROST_TOKEN_METRICS = [
@@ -52,10 +52,8 @@ export function buildSpendQueries(id: SpendWindow): string[] {
   const hermes = (metric: string, agent: 'leo' | 'lea') =>
     `${DEDUPE}(${metric}{agent="${agent}",window="${id}"})`
   return [
-    hermes('hermes_window_cost_usd', 'leo'),
     hermes('hermes_window_tokens', 'leo'),
     hermes('hermes_window_sessions', 'leo'),
-    hermes('hermes_window_cost_usd', 'lea'),
     hermes('hermes_window_tokens', 'lea'),
     hermes('hermes_window_sessions', 'lea'),
   ]
@@ -66,12 +64,11 @@ export function buildSpendQueries(id: SpendWindow): string[] {
  * samples without turning a new series into a fake spike: identity is kept per
  * key/provider/model/backfill. Cost and token counters share this query.
  */
-export function buildSpendCounterQuery(metric: string, lookback = BIFROST_COST_LOOKBACK): string {
+export function buildSpendCounterQuery(
+  metric: string,
+  lookback = BIFROST_COUNTER_LOOKBACK,
+): string {
   return `sum by (virtual_key_name, provider, model, backfill) (${DEDUPE}(last_over_time(${metric}[${lookback}])))`
-}
-
-export function buildSpendCostQuery(lookback = BIFROST_COST_LOOKBACK): string {
-  return buildSpendCounterQuery('bifrost_cost_total', lookback)
 }
 
 /** Evaluations are aligned on UTC midnight, just after the 23:59 backfill sample. */
@@ -157,12 +154,14 @@ export function spendHistoryPointTimestamp(evaluationSeconds: number): number {
   return evaluationSeconds - 180
 }
 
-export interface BifrostCostReconstruction {
+export interface BifrostUsage {
   series: SpendPersonDailySeries[]
   /** Same deltas as `series`, kept per key and provider. */
   providerSlices: SpendProviderSlice[]
   /** One sample per key/provider/model, used as the Bifrost cost totals. */
-  samples: MetricSample[]
+  input: MetricSample[]
+  output: MetricSample[]
+  cache: MetricSample[]
 }
 
 /**
@@ -187,13 +186,12 @@ export interface BifrostCostReconstruction {
  * hourly history it cannot be split honestly between the previous and current
  * periods.
  */
-export function reconstructBifrostCost(
+function counterSamples(
   rows: MetricSeries[],
   plan: SpendHistoryPlan,
-): BifrostCostReconstruction {
-  const byKey = new Map<string, Map<number, number>>()
-  const bySlice = new Map<string, Map<number, number>>()
-  const byModel = new Map<string, { labels: MetricSample['labels']; cost: number }>()
+  record?: (key: string, model: string, bucket: number, delta: number) => void,
+): MetricSample[] {
+  const byModel = new Map<string, MetricSample>()
   const toSeconds = plan.to.getTime() / 1000
   const fromSeconds = plan.from.getTime() / 1000
 
@@ -243,18 +241,33 @@ export function reconstructBifrostCost(
       }
       if (bucket > toSeconds) continue
 
-      addCurveDelta(byKey, virtualKey, bucket, delta)
-      addCurveDelta(bySlice, modelId, bucket, delta)
+      record?.(virtualKey, modelId, bucket, delta)
       const aggregate = byModel.get(modelId)
-      if (aggregate) aggregate.cost += delta
+      if (aggregate) aggregate.value += delta
       else
         byModel.set(modelId, {
           labels: { virtual_key_name: virtualKey, provider, model },
-          cost: delta,
+          value: delta,
         })
     }
   }
 
+  return [...byModel.values()]
+}
+
+export function reconstructBifrostUsage(
+  plan: SpendHistoryPlan,
+  rows: { input: MetricSeries[]; output?: MetricSeries[]; cache?: MetricSeries[] },
+): BifrostUsage {
+  const byKey = new Map<string, Map<number, number>>()
+  const bySlice = new Map<string, Map<number, number>>()
+  function record(key: string, model: string, bucket: number, delta: number) {
+    addCurveDelta(byKey, key, bucket, delta)
+    addCurveDelta(bySlice, model, bucket, delta)
+  }
+  const input = counterSamples(rows.input, plan, record)
+  const output = counterSamples(rows.output ?? [], plan, record)
+  const cache = counterSamples(rows.cache ?? [], plan)
   const series: SpendPersonDailySeries[] = []
   for (const [virtualKey, buckets] of byKey) {
     const points = curvePoints(buckets)
@@ -279,13 +292,7 @@ export function reconstructBifrostCost(
     })
   }
 
-  return {
-    series,
-    providerSlices,
-    samples: [...byModel.values()]
-      .filter((entry) => entry.cost > 0)
-      .map((entry) => ({ labels: entry.labels, value: entry.cost })),
-  }
+  return { series, providerSlices, input, output, cache }
 }
 
 function addCurveDelta(
@@ -337,14 +344,11 @@ export function groupSpendCurveByProvider(
 }
 
 function zero(totals: Totals): boolean {
-  return (
-    totals.cost === 0 && totals.tokensIn === 0 && totals.tokensOut === 0 && totals.cacheRead === 0
-  )
+  return totals.tokensIn === 0 && totals.tokensOut === 0 && totals.cacheRead === 0
 }
 
 function leoEmpty(totals: LeoTotals): boolean {
   return (
-    totals.costUsd === 0 &&
     totals.tokensIn === 0 &&
     totals.tokensOut === 0 &&
     totals.cacheRead === 0 &&
@@ -353,28 +357,27 @@ function leoEmpty(totals: LeoTotals): boolean {
   )
 }
 
+export function tokenCount(row: Pick<Totals, 'tokensIn' | 'tokensOut'>) {
+  return row.tokensIn + row.tokensOut
+}
+
 function spendLess(a: Totals, b: Totals, nameA: string, nameB: string): number {
-  if (a.cost !== b.cost) return b.cost - a.cost
-  return nameA.localeCompare(nameB, 'fr')
+  return tokenCount(b) - tokenCount(a) || nameA.localeCompare(nameB, 'fr')
 }
 
-function leoLess(a: LeoTotals, b: LeoTotals, nameA: string, nameB: string): number {
-  if (a.costUsd !== b.costUsd) return b.costUsd - a.costUsd
-  return nameA.localeCompare(nameB, 'fr')
-}
-
-export function assembleReport(samples: {
-  cost: MetricSample[]
+interface UsageSamples {
   input: MetricSample[]
   output: MetricSample[]
   cache: MetricSample[]
-  hermesCost: MetricSample[]
-  hermesTokens: MetricSample[]
-  hermesSessions: MetricSample[]
-  leaCost: MetricSample[]
+  leoTokens: MetricSample[]
+  leoSessions: MetricSample[]
   leaTokens: MetricSample[]
   leaSessions: MetricSample[]
-}): Pick<SpendReport, 'people' | 'leo' | 'leoOther' | 'lea' | 'leaOther'> {
+}
+
+export function assembleReport(
+  samples: UsageSamples,
+): Pick<SpendReport, 'people' | 'leo' | 'leoOther' | 'lea' | 'leaOther'> {
   type ModelBucket = Totals
   type ProviderBucket = Totals & {
     models: Map<string, ModelBucket>
@@ -391,17 +394,14 @@ export function assembleReport(samples: {
     const model = (sample.labels.model ?? '').trim()
     let person = byPerson.get(name)
     if (!person) {
-      person = { cost: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, providers: new Map() }
+      person = { ...emptyTotals(), providers: new Map() }
       byPerson.set(name, person)
     }
     apply(person)
     let providerBucket = person.providers.get(provider)
     if (!providerBucket) {
       providerBucket = {
-        cost: 0,
-        tokensIn: 0,
-        tokensOut: 0,
-        cacheRead: 0,
+        ...emptyTotals(),
         models: new Map(),
       }
       person.providers.set(provider, providerBucket)
@@ -409,17 +409,12 @@ export function assembleReport(samples: {
     apply(providerBucket)
     let modelBucket = providerBucket.models.get(model)
     if (!modelBucket) {
-      modelBucket = { cost: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0 }
+      modelBucket = emptyTotals()
       providerBucket.models.set(model, modelBucket)
     }
     apply(modelBucket)
   }
 
-  for (const sample of samples.cost) {
-    add(sample, (totals) => {
-      totals.cost += sample.value
-    })
-  }
   for (const sample of samples.input) {
     add(sample, (totals) => {
       totals.tokensIn += sample.value
@@ -441,7 +436,6 @@ export function assembleReport(samples: {
     if (zero(person)) continue
     const row: PersonSpend = {
       virtualKey: name,
-      cost: person.cost,
       tokensIn: person.tokensIn,
       tokensOut: person.tokensOut,
       cacheRead: person.cacheRead,
@@ -452,7 +446,6 @@ export function assembleReport(samples: {
       if (zero(providerBucket)) continue
       const providerRow: ProviderSpend = {
         provider,
-        cost: providerBucket.cost,
         tokensIn: providerBucket.tokensIn,
         tokensOut: providerBucket.tokensOut,
         cacheRead: providerBucket.cacheRead,
@@ -462,7 +455,6 @@ export function assembleReport(samples: {
         if (zero(modelBucket)) continue
         const modelRow: ModelSpend = {
           model,
-          cost: modelBucket.cost,
           tokensIn: modelBucket.tokensIn,
           tokensOut: modelBucket.tokensOut,
           cacheRead: modelBucket.cacheRead,
@@ -478,13 +470,11 @@ export function assembleReport(samples: {
   people.sort((a, b) => spendLess(a, b, a.virtualKey, b.virtualKey))
 
   const [leo, leoOther] = assembleLeo(
-    samples.hermesCost,
-    samples.hermesTokens,
-    samples.hermesSessions,
+    samples.leoTokens,
+    samples.leoSessions,
     (source) => source === 'telegram',
   )
   const [lea, leaOther] = assembleLeo(
-    samples.leaCost,
     samples.leaTokens,
     samples.leaSessions,
     (source) => source === 'telegram' || source === 'openclaw',
@@ -500,7 +490,6 @@ export function assembleReport(samples: {
  * session once.
  */
 export function assembleLeo(
-  costs: MetricSample[],
   tokens: MetricSample[],
   sessions: MetricSample[],
   keepSource: (source: string) => boolean,
@@ -524,7 +513,6 @@ export function assembleLeo(
     const source = (sample.labels.source ?? '').trim() || 'unknown'
     split.add(`${source}\u0000${(sample.labels.user ?? '').trim()}`)
   }
-  for (const sample of costs) mark(sample)
   for (const sample of tokens) mark(sample)
 
   const person = (rawSource: string, rawUser: string) => {
@@ -536,7 +524,6 @@ export function assembleLeo(
       entry = {
         source,
         user,
-        costUsd: 0,
         tokensIn: 0,
         tokensOut: 0,
         cacheRead: 0,
@@ -564,7 +551,6 @@ export function assembleLeo(
     let providerBucket = entry.providers.get(provider)
     if (!providerBucket) {
       providerBucket = {
-        costUsd: 0,
         tokensIn: 0,
         tokensOut: 0,
         cacheRead: 0,
@@ -579,7 +565,6 @@ export function assembleLeo(
     let modelBucket = providerBucket.models.get(model)
     if (!modelBucket) {
       modelBucket = {
-        costUsd: 0,
         tokensIn: 0,
         tokensOut: 0,
         cacheRead: 0,
@@ -591,11 +576,6 @@ export function assembleLeo(
     apply(modelBucket)
   }
 
-  for (const sample of costs) {
-    add(sample, true, (totals) => {
-      totals.costUsd += sample.value
-    })
-  }
   for (const sample of tokens) {
     let apply: ((totals: LeoTotals) => void) | null = null
     switch (sample.labels.type) {
@@ -640,7 +620,6 @@ export function assembleLeo(
     const row: LeoUser = {
       user: entry.user,
       source: entry.source,
-      costUsd: entry.costUsd,
       tokensIn: entry.tokensIn,
       tokensOut: entry.tokensOut,
       cacheRead: entry.cacheRead,
@@ -652,7 +631,6 @@ export function assembleLeo(
       if (leoEmpty(provider)) continue
       const providerRow: LeoProvider = {
         provider: providerName,
-        costUsd: provider.costUsd,
         tokensIn: provider.tokensIn,
         tokensOut: provider.tokensOut,
         cacheRead: provider.cacheRead,
@@ -664,7 +642,6 @@ export function assembleLeo(
         if (leoEmpty(model)) continue
         const modelRow: LeoModel = {
           model: modelName,
-          costUsd: model.costUsd,
           tokensIn: model.tokensIn,
           tokensOut: model.tokensOut,
           cacheRead: model.cacheRead,
@@ -673,10 +650,10 @@ export function assembleLeo(
         }
         providerRow.models.push(modelRow)
       }
-      providerRow.models.sort((a, b) => leoLess(a, b, a.model, b.model))
+      providerRow.models.sort((a, b) => spendLess(a, b, a.model, b.model))
       row.providers.push(providerRow)
     }
-    row.providers.sort((a, b) => leoLess(a, b, a.provider, b.provider))
+    row.providers.sort((a, b) => spendLess(a, b, a.provider, b.provider))
     return row
   }
 
@@ -692,7 +669,6 @@ export function assembleLeo(
       other = {
         source: 'other',
         user: '',
-        costUsd: 0,
         tokensIn: 0,
         tokensOut: 0,
         cacheRead: 0,
@@ -701,7 +677,6 @@ export function assembleLeo(
         providers: new Map(),
       }
     }
-    other.costUsd += entry.costUsd
     other.tokensIn += entry.tokensIn
     other.tokensOut += entry.tokensOut
     other.cacheRead += entry.cacheRead
@@ -711,7 +686,6 @@ export function assembleLeo(
       let destination = other.providers.get(providerName)
       if (!destination) {
         destination = {
-          costUsd: 0,
           tokensIn: 0,
           tokensOut: 0,
           cacheRead: 0,
@@ -721,7 +695,6 @@ export function assembleLeo(
         }
         other.providers.set(providerName, destination)
       }
-      destination.costUsd += provider.costUsd
       destination.tokensIn += provider.tokensIn
       destination.tokensOut += provider.tokensOut
       destination.cacheRead += provider.cacheRead
@@ -731,7 +704,6 @@ export function assembleLeo(
         let destinationModel = destination.models.get(modelName)
         if (!destinationModel) {
           destinationModel = {
-            costUsd: 0,
             tokensIn: 0,
             tokensOut: 0,
             cacheRead: 0,
@@ -740,7 +712,6 @@ export function assembleLeo(
           }
           destination.models.set(modelName, destinationModel)
         }
-        destinationModel.costUsd += model.costUsd
         destinationModel.tokensIn += model.tokensIn
         destinationModel.tokensOut += model.tokensOut
         destinationModel.cacheRead += model.cacheRead
@@ -750,29 +721,19 @@ export function assembleLeo(
     }
   }
 
-  result.sort((a, b) => leoLess(a, b, a.user, b.user))
+  result.sort((a, b) => spendLess(a, b, a.user, b.user))
   return [result, other ? finish(other) : null]
 }
 
 export function emptyTotals(): Totals {
-  return { cost: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0 }
+  return { tokensIn: 0, tokensOut: 0, cacheRead: 0 }
 }
 
 export function addTotals(a: Totals, b: Totals): Totals {
   return {
-    cost: a.cost + b.cost,
     tokensIn: a.tokensIn + b.tokensIn,
     tokensOut: a.tokensOut + b.tokensOut,
     cacheRead: a.cacheRead + b.cacheRead,
-  }
-}
-
-export function leoToTotals(user: LeoTotals): Totals {
-  return {
-    cost: user.costUsd,
-    tokensIn: user.tokensIn,
-    tokensOut: user.tokensOut,
-    cacheRead: user.cacheRead + user.cacheWrite,
   }
 }
 
@@ -786,14 +747,13 @@ export function sumLeo(users: LeoUser[], other: LeoUser | null): LeoTotals {
   const all = [...users, ...(other ? [other] : [])]
   return all.reduce<LeoTotals>(
     (total, user) => ({
-      costUsd: total.costUsd + user.costUsd,
       tokensIn: total.tokensIn + user.tokensIn,
       tokensOut: total.tokensOut + user.tokensOut,
       cacheRead: total.cacheRead + user.cacheRead,
       cacheWrite: total.cacheWrite + user.cacheWrite,
       sessions: total.sessions + user.sessions,
     }),
-    { costUsd: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, sessions: 0 },
+    { tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, sessions: 0 },
   )
 }
 
@@ -824,35 +784,12 @@ export function makeErrorReport(
 export function makeReport(
   now: Date,
   id: SpendWindow,
-  samples: {
-    cost: MetricSample[]
-    input: MetricSample[]
-    output: MetricSample[]
-    cache: MetricSample[]
-    leoCost: MetricSample[]
-    leoTokens: MetricSample[]
-    leoSessions: MetricSample[]
-    leaCost: MetricSample[]
-    leaTokens: MetricSample[]
-    leaSessions: MetricSample[]
-  },
+  samples: UsageSamples,
   meta: { mockMode: boolean } = { mockMode: false },
   dates?: CalendarDates,
 ): SpendReport {
   const bounds = windowBounds(now, id, dates)
-  const report = assembleReport({
-    cost: samples.cost,
-    input: samples.input,
-    output: samples.output,
-    cache: samples.cache,
-    hermesCost: samples.leoCost,
-    hermesTokens: samples.leoTokens,
-    hermesSessions: samples.leoSessions,
-    leaCost: samples.leaCost,
-    leaTokens: samples.leaTokens,
-    leaSessions: samples.leaSessions,
-  })
-  report.people.sort((a, b) => spendLess(a, b, a.virtualKey, b.virtualKey))
+  const report = assembleReport(samples)
 
   return {
     configured: true,

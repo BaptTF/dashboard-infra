@@ -13,9 +13,9 @@ export function SourceNotes() {
             Bifrost · compteurs
           </p>
           <p className="text-muted-foreground mt-1 leading-relaxed">
-            Coût, tokens et cache lus reconstruits depuis les compteurs cumulatifs bruts, avec
-            baseline avant la période et redémarrages traités. Un compteur déjà à sa valeur finale
-            compte quand même. Toutes les clés sont incluses, y compris{' '}
+            Tokens et cache lu reconstruits depuis les compteurs cumulatifs bruts, avec baseline
+            avant la période et redémarrages traités. Un compteur déjà à sa valeur finale compte
+            quand même. Toutes les clés sont incluses, y compris{' '}
             <code className="font-mono text-[11px]">hermes-leo</code> et{' '}
             <code className="font-mono text-[11px]">hermes-lea</code>. Le backfill est journalier ;
             le live garde la granularité de la période.

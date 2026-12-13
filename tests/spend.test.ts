@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   assembleLeo,
-  buildSpendCostQuery,
   buildSpendCounterQuery,
   buildSpendQueries,
   HISTORY_REFERENCE_DAYS,
   makeReport,
-  reconstructBifrostCost,
+  reconstructBifrostUsage,
   groupSpendCurveByProvider,
   spendHistoryPlan,
   spendHistoryPointTimestamp,
@@ -26,16 +25,11 @@ const labels = {
   leoKey: { virtual_key_name: 'hermes-leo', provider: 'opencode-go', model: 'deepseek-v4-flash' },
 }
 
+function inputHistory(input: MetricSeries[], plan: SpendHistoryPlan) {
+  return reconstructBifrostUsage(plan, { input })
+}
+
 function goFixture() {
-  const cost: MetricSample[] = [
-    sample(2, {
-      virtual_key_name: 'tailscale-emma',
-      provider: 'opencode-go',
-      model: 'deepseek-v4.1-flash',
-    }),
-    sample(12.5, labels.leaKey),
-    sample(136, labels.leoKey),
-  ]
   const input: MetricSample[] = [
     sample(500_000, {
       virtual_key_name: 'tailscale-emma',
@@ -47,24 +41,15 @@ function goFixture() {
   ]
   const output: MetricSample[] = [sample(50, labels.leoKey), sample(0, labels.leaKey)]
   const cache: MetricSample[] = [sample(9000, labels.leoKey)]
-  const leoCost = [
-    sample(135, {
-      source: 'telegram',
-      user: 'Utilisateur A',
-      provider: 'opencode-go',
-      model: 'deepseek-v4-flash',
-    }),
-    sample(1000, { source: 'telegram', user: 'Utilisateur A' }),
-    sample(49, { source: 'telegram', user: 'Utilisateur B' }),
-    sample(3, { source: 'cron', user: 'aucun', provider: 'custom', model: 'deepseek-v4-flash' }),
+  const leoTokens = [
+    sample(49, { source: 'telegram', user: 'Utilisateur B', type: 'input' }),
     sample(1, {
       source: 'api_server',
       user: 'aucun',
       provider: 'opencode-go',
       model: 'mimo-v2.6-pro',
+      type: 'output',
     }),
-  ]
-  const leoTokens = [
     sample(1000, {
       source: 'telegram',
       user: 'Utilisateur A',
@@ -112,14 +97,6 @@ function goFixture() {
     sample(170, { source: 'cron', user: 'aucun' }),
     sample(3, { source: 'tui', user: 'aucun' }),
   ]
-  const leaCost = [
-    sample(12.5, {
-      source: 'openclaw',
-      user: 'Léa',
-      provider: 'bedrock',
-      model: 'us.anthropic.claude-sonnet-4-20250514-v1:0',
-    }),
-  ]
   const leaTokens = [
     sample(1000, {
       source: 'openclaw',
@@ -134,14 +111,11 @@ function goFixture() {
     sample(2, { source: 'cron', user: 'aucun' }),
   ]
   return {
-    cost,
     input,
     output,
     cache,
-    leoCost,
     leoTokens,
     leoSessions,
-    leaCost,
     leaTokens,
     leaSessions,
   }
@@ -157,7 +131,6 @@ describe('spend report ported from internal/spend/client.go', () => {
 
     const lea = report.people.find((person) => person.virtualKey === 'hermes-lea')
     expect(lea).toMatchObject({
-      cost: 12.5,
       tokensIn: 1000,
       cacheRead: 0,
       origin: 'bifrost',
@@ -167,7 +140,6 @@ describe('spend report ported from internal/spend/client.go', () => {
 
     const leo = report.people.find((person) => person.virtualKey === 'hermes-leo')
     expect(leo).toMatchObject({
-      cost: 136,
       tokensIn: 10_000,
       tokensOut: 50,
       cacheRead: 9000,
@@ -175,13 +147,12 @@ describe('spend report ported from internal/spend/client.go', () => {
     })
 
     const emma = report.people.find((person) => person.virtualKey === 'tailscale-emma')
-    expect(emma).toMatchObject({ cost: 2, tokensIn: 500_000, origin: 'bifrost' })
+    expect(emma).toMatchObject({ tokensIn: 500_000, origin: 'bifrost' })
 
     expect(report.leo).toHaveLength(2)
     const camille = report.leo[0]
     expect(camille).toMatchObject({
       user: 'Utilisateur A',
-      costUsd: 135,
       tokensIn: 1000,
       tokensOut: 50,
       cacheRead: 9000,
@@ -194,7 +165,7 @@ describe('spend report ported from internal/spend/client.go', () => {
     })
     expect(report.leo[1]).toMatchObject({ user: 'Utilisateur B', providers: [] })
     expect(report.leoOther).toMatchObject({
-      costUsd: 4,
+      tokensOut: 1,
       tokensIn: 10,
       cacheRead: 40,
       sessions: 173,
@@ -208,7 +179,7 @@ describe('spend report ported from internal/spend/client.go', () => {
     expect(report.lea[0]).toMatchObject({
       user: 'Léa',
       source: 'openclaw',
-      costUsd: 12.5,
+      tokensIn: 1000,
       sessions: 4,
     })
     expect(report.lea[0]?.providers[0]?.provider).toBe('bedrock')
@@ -225,29 +196,27 @@ describe('spend report ported from internal/spend/client.go', () => {
     expect(report.people.filter((person) => person.virtualKey === 'hermes-leo')).toHaveLength(1)
     expect(report.people.filter((person) => person.virtualKey === 'hermes-lea')).toHaveLength(1)
     // The Bifrost totals are the raw counter truth, not the Hermes view added again.
-    expect(sumPeople(report.people, 'bifrost').cost).toBeCloseTo(2 + 12.5 + 136)
-    expect(sumLeo(report.leo, report.leoOther).costUsd).toBe(188)
-    expect(sumLeo(report.lea, report.leaOther).costUsd).toBe(12.5)
-    expect(leo?.cost).toBe(136)
-    expect(lea?.cost).toBe(12.5)
+    expect(sumPeople(report.people, 'bifrost').tokensIn).toBe(511_000)
+    expect(sumLeo(report.leo, report.leoOther).tokensIn).toBe(1059)
+    expect(sumLeo(report.lea, report.leaOther).tokensIn).toBe(1000)
+    expect(leo?.tokensIn).toBe(10_000)
+    expect(lea?.tokensIn).toBe(1000)
   })
 
   it('ignores unlabelled legacy samples when a split exists', () => {
     const [users] = assembleLeo(
       [
-        sample(10, { source: 'telegram', user: 'A', provider: 'p', model: 'm' }),
-        sample(99, { source: 'telegram', user: 'A' }),
+        sample(10, { source: 'telegram', user: 'A', provider: 'p', model: 'm', type: 'input' }),
+        sample(99, { source: 'telegram', user: 'A', type: 'input' }),
       ],
-      [],
       [],
       (source) => source === 'telegram',
     )
-    expect(users[0]?.costUsd).toBe(10)
+    expect(users[0]?.tokensIn).toBe(10)
   })
 
   it('keeps cache out of Hermes input', () => {
     const [users] = assembleLeo(
-      [],
       [
         sample(1000, { source: 'telegram', user: 'A', provider: 'p', model: 'm', type: 'input' }),
         sample(900, {
@@ -266,34 +235,34 @@ describe('spend report ported from internal/spend/client.go', () => {
   })
 
   it('normalizes unknown window values to one month', () => {
-    expect(buildSpendQueries('1m')).toHaveLength(6)
+    expect(buildSpendQueries('1m')).toHaveLength(4)
   })
 })
 
 describe('spend PromQL', () => {
   it('keeps Hermes window gauges and leaves Bifrost counters to reconstruction', () => {
     const queries = buildSpendQueries('3m')
-    expect(queries).toHaveLength(6)
+    expect(queries).toHaveLength(4)
     expect(queries.join(' ')).not.toContain('bifrost_')
     expect(queries.join(' ')).not.toContain('increase')
     expect(queries.join(' ')).not.toContain('virtual_key_name!~')
     expect(queries[0]).toBe(
-      'max without (prometheus_replica, instance, pod, endpoint, service, namespace, container, job)(hermes_window_cost_usd{agent="leo",window="3m"})',
+      'max without (prometheus_replica, instance, pod, endpoint, service, namespace, container, job)(hermes_window_tokens{agent="leo",window="3m"})',
     )
-    expect(queries[5]).toContain('hermes_window_sessions{agent="lea",window="3m"}')
+    expect(queries[3]).toContain('hermes_window_sessions{agent="lea",window="3m"}')
     expect(queries.every((query) => !query.includes('sum(') || query.includes('sum by'))).toBe(true)
   })
 
   it('reads raw cumulative Bifrost counters without increase or exclusions', () => {
-    const cost = buildSpendCostQuery()
+    const output = buildSpendCounterQuery('bifrost_output_tokens_total')
     const input = buildSpendCounterQuery('bifrost_input_tokens_total')
-    for (const query of [cost, input]) {
+    for (const query of [output, input]) {
       expect(query).not.toContain('increase')
       expect(query).not.toContain('virtual_key_name!~')
       expect(query).toContain('sum by (virtual_key_name, provider, model, backfill)')
       expect(query).toContain('max without')
     }
-    expect(cost).toContain('last_over_time(bifrost_cost_total[2d])')
+    expect(output).toContain('last_over_time(bifrost_output_tokens_total[2d])')
     expect(input).toContain('last_over_time(bifrost_input_tokens_total[2d])')
   })
 })
@@ -340,7 +309,7 @@ describe('spend history plan', () => {
   it('uses the chosen calendar interval, not the live counter, on a past day', () => {
     const day = spendHistoryPlan('custom', now, { from: '2026-11-03', to: '2026-11-03' })
     expect(day.to.toISOString()).toBe('2026-11-03T23:00:00.000Z')
-    const samples = reconstructBifrostCost(
+    const samples = inputHistory(
       [
         {
           labels: { virtual_key_name: 'example' },
@@ -354,7 +323,7 @@ describe('spend history plan', () => {
       ],
       day,
     )
-    expect(samples.samples[0]?.value).toBe(5)
+    expect(samples.input[0]?.value).toBe(5)
     expect(samples.series[0]?.points[0]?.timestamp).toBeLessThan(day.to.getTime() / 1000)
     expect(buildSpendQueries('custom')).toEqual([])
     expect(buildSpendQueries('7d')).toEqual([])
@@ -366,7 +335,7 @@ describe('spend history plan', () => {
   })
 })
 
-describe('Bifrost cost reconstruction', () => {
+describe('Bifrost token reconstruction', () => {
   const now = new Date('2026-11-12T20:00:00Z')
   const plan = spendHistoryPlan('1m', now)
 
@@ -402,7 +371,7 @@ describe('Bifrost cost reconstruction', () => {
   }
 
   it('charges the first backfill sample from zero, then its daily deltas', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'vulcain', provider: 'p', model: 'm', backfill: 'opencode' }, [
           ['2026-11-02T00:00:00Z', 5],
@@ -420,7 +389,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('excludes a backfill day that starts before the selected period', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'vulcain', provider: 'p', model: 'm', backfill: 'opencode' }, [
           ['2026-11-01T00:00:00Z', 5],
@@ -437,7 +406,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('charges a flat counter instead of reporting it as zero', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row(
           {
@@ -453,7 +422,7 @@ describe('Bifrost cost reconstruction', () => {
       ],
       plan,
     )
-    expect(result.samples).toEqual([
+    expect(result.input).toEqual([
       {
         labels: {
           virtual_key_name: 'tailscale-baptiste',
@@ -465,8 +434,8 @@ describe('Bifrost cost reconstruction', () => {
     ])
   })
 
-  it('treats a live first sample as cost since reset and keeps fine buckets', () => {
-    const result = reconstructBifrostCost(
+  it('treats a live first sample as usage since reset and keeps fine buckets', () => {
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'tailscale-baptiste', provider: 'p', model: 'm' }, [
           ['2026-11-01T10:00:00Z', 2],
@@ -484,7 +453,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('uses a pre-period baseline instead of charging its cumulative value', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row(
           { virtual_key_name: 'tailscale-emma', provider: 'p', model: 'm', backfill: 'opencode' },
@@ -505,7 +474,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('treats a decrease as a reset', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'tailscale-emma', provider: 'p', model: 'm', backfill: '' }, [
           ['2026-11-01T00:00:00Z', 0],
@@ -526,7 +495,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('does not create a spike when a new model series appears', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'tailscale-baptiste', provider: 'p', model: 'old', backfill: '' }, [
           ['2026-11-01T00:00:00Z', 1],
@@ -557,7 +526,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('charges an isolated backfill point instead of dropping it', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row(
           {
@@ -577,7 +546,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('sums the provider curve across keys and keeps an empty provider visible', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'atlas', provider: 'opencode-go', model: 'a', backfill: '' }, [
           ['2026-11-05T10:00:00Z', 4],
@@ -624,7 +593,7 @@ describe('Bifrost cost reconstruction', () => {
   })
 
   it('includes hermes-leo and hermes-lea like any other Bifrost key', () => {
-    const result = reconstructBifrostCost(
+    const result = inputHistory(
       [
         row({ virtual_key_name: 'hermes-leo', provider: 'p', model: 'm', backfill: 'hermes' }, [
           ['2026-11-02T00:00:00Z', 1],
@@ -641,7 +610,7 @@ describe('Bifrost cost reconstruction', () => {
       'hermes-lea',
       'hermes-leo',
     ])
-    expect(modelTotals(result.samples)).toEqual(
+    expect(modelTotals(result.input)).toEqual(
       new Map([
         ['hermes-leo', 2],
         ['hermes-lea', 4],
@@ -670,7 +639,7 @@ describe('Bifrost cost reconstruction', () => {
         ['2026-11-03T00:00:00Z', 4],
       ]),
     ]
-    const fine = reconstructBifrostCost(rows, plan)
+    const fine = inputHistory(rows, plan)
     const coarsePlan: SpendHistoryPlan = {
       ...plan,
       bucketSeconds: 6 * 3600,
@@ -678,20 +647,20 @@ describe('Bifrost cost reconstruction', () => {
       queryStepSeconds: 6 * 3600,
       reconstructFrom: Math.floor(plan.from.getTime() / 1000 / (6 * 3600)) * 6 * 3600,
     }
-    const coarse = reconstructBifrostCost(rows, coarsePlan)
+    const coarse = inputHistory(rows, coarsePlan)
     expect(curveTotals(coarse.series)).toEqual(curveTotals(fine.series))
-    expect(modelTotals(coarse.samples)).toEqual(modelTotals(fine.samples))
-    expect(modelTotals(fine.samples)).toEqual(curveTotals(fine.series))
+    expect(modelTotals(coarse.input)).toEqual(modelTotals(fine.input))
+    expect(modelTotals(fine.input)).toEqual(curveTotals(fine.series))
 
     const report = makeReport(now, '1m', {
       ...goFixture(),
-      cost: fine.samples,
+      input: fine.input,
     })
     for (const [key, total] of curveTotals(fine.series)) {
-      expect(report.people.find((person) => person.virtualKey === key)?.cost).toBeCloseTo(total)
+      expect(report.people.find((person) => person.virtualKey === key)?.tokensIn).toBeCloseTo(total)
     }
-    for (const [key, total] of modelTotals(fine.samples)) {
-      expect(report.people.find((person) => person.virtualKey === key)?.cost).toBeCloseTo(total)
+    for (const [key, total] of modelTotals(fine.input)) {
+      expect(report.people.find((person) => person.virtualKey === key)?.tokensIn).toBeCloseTo(total)
     }
   })
 })

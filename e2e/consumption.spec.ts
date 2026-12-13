@@ -1,18 +1,42 @@
 import { expect, test } from '@playwright/test'
 import { choosePeriod, gotoHydrated, periodTrigger } from './utils'
 
-function parseMoney(text: string | null): number {
-  const match = (text ?? '').match(/(-?[\d\s\u00a0\u202f]+(?:[.,]\d+)?)\s*\$/u)
-  if (!match?.[1]) return Number.NaN
-  return Number(match[1].replace(/[\s\u00a0\u202f]/gu, '').replace(',', '.'))
+function parseTokens(text: string | null): number {
+  const value = (text ?? '').replace('Total courbe :', '').replace(/\s/g, '')
+  return value ? Number(value) : Number.NaN
 }
+
+test('only the AI invoice breakdown shows money, independent of traffic and grouping', async ({
+  page,
+}) => {
+  await gotoHydrated(page, '/consommation?window=last-month&source=all')
+  const invoices = page.getByRole('button', { name: /Factures IA/ })
+  await expect(invoices).toContainText('Aucune facture enregistrée')
+  await expect(page.locator('main')).not.toContainText(/[$€]/)
+  await choosePeriod(page, 'Mois en cours')
+  await expect(invoices).toContainText('10,00 $')
+  await expect(invoices).toContainText('1 facture · fin de période')
+  await page.getByRole('button', { name: 'Par modèle', exact: true }).click()
+  await expect(invoices).toContainText('10,00 $')
+  await expect(page.getByRole('list', { name: 'Légende des séries' })).not.toContainText(/[$€]/)
+  await expect(page.locator('main table').first()).not.toContainText(/[$€]/)
+  await expect(page.locator('main')).not.toContainText(/Coût|Part du coût|12,50 €|4,20 €|8,00 €/i)
+  await invoices.click()
+  const line = page.getByRole('link', { name: /OpenCode · B · Go/ })
+  await expect(line).toContainText('10,00 $')
+  await line.click()
+  await expect(page).toHaveURL(/facturation\?/)
+  await expect(page).toHaveURL(/provider=opencode/)
+  await expect(page).toHaveURL(/account=b/)
+  await expect(page.getByRole('region', { name: 'Montants facturés' })).toContainText('10,00 $')
+})
 
 test('drills from person to provider and model, and keeps period/source in the URL', async ({
   page,
 }) => {
   await gotoHydrated(page, '/consommation?window=1m&source=all')
   await expect(page.getByRole('heading', { level: 1, name: 'Consommation' })).toBeVisible()
-  await expect(page.getByText('Bifrost · coût')).toBeVisible()
+  await expect(page.getByText('Factures IA', { exact: true })).toBeVisible()
   await expect(page.getByText('Bifrost · tokens')).toBeVisible()
   await expect(page.getByText('Bifrost · cache lu')).toBeVisible()
   await expect(page.getByText('Hermes · sessions')).toBeVisible()
@@ -41,11 +65,12 @@ test('drills from person to provider and model, and keeps period/source in the U
   await expect(page).toHaveURL(/source=leo/)
   await expect(page.getByRole('heading', { name: 'Hermes Léo · personnes Telegram' })).toBeVisible()
   await expect(page.getByRole('heading', { name: /Clés Bifrost/ })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Coût dans le temps' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Tokens dans le temps' })).toBeVisible()
 
   // One source filter drives cards, tables and the curve together. Léo is the
   // Bifrost key hermes-leo, with Hermes kept as a distinct detail view.
-  await expect(page.getByText('Bifrost · coût')).toBeVisible()
+  await expect(page.getByText('Modèles utilisés')).toBeVisible()
+  await expect(page.locator('main')).not.toContainText(/[$€]/)
   await expect(page.getByText('Hermes Léo · sessions')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Déplier hermes-leo' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Déplier hermes-lea' })).toHaveCount(0)
@@ -67,9 +92,9 @@ test('shows Hermes keys as Bifrost keys and offers all-time', async ({ page }) =
   await choosePeriod(page, 'Depuis le début')
   await expect(page).toHaveURL(/window=all/)
   await expect(periodTrigger(page)).toContainText('Depuis le début')
-  await expect(page.getByRole('heading', { name: 'Coût dans le temps' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Tokens dans le temps' })).toBeVisible()
   await page.getByText('Méthode de calcul').click()
-  const description = page.getByText(/Coûts reconstruits.*backfill inclus/).first()
+  const description = page.getByText(/Tokens reconstruits.*backfill inclus/).first()
   await expect(description).toBeVisible()
   await expect(description).toContainText(/totaux identiques à la somme des points/)
   await expect(page.getByText(/Total courbe :/)).toBeVisible()
@@ -84,19 +109,19 @@ test('all-time keeps Léo and Léa Bifrost keys instead of an empty source', asy
     await expect(page.getByText('Aucune consommation pour cette source')).toHaveCount(0)
     await expect(page.getByRole('heading', { name: /Clés Bifrost/ })).toBeVisible()
     await expect(page.getByRole('button', { name: `Déplier ${key}` })).toBeVisible()
-    await expect(page.getByText('Bifrost · coût')).toBeVisible()
-    await expect(page.getByRole('heading', { name: 'Coût dans le temps' })).toBeVisible()
+    await expect(page.getByText('Modèles utilisés')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Tokens dans le temps' })).toBeVisible()
     await expect(page.getByText(/Vue Hermes par personne indisponible/)).toBeVisible()
   }
 })
 
-test('the accessible cost table contains every point and sums to the curve total', async ({
+test('the accessible token table contains every point and sums to the curve total', async ({
   page,
 }, testInfo) => {
   await gotoHydrated(page, '/consommation?window=1m&source=all')
   const totalLabel = page.getByText(/Total courbe :/).first()
   await expect(totalLabel).toBeVisible()
-  const total = parseMoney(await totalLabel.textContent())
+  const total = parseTokens(await totalLabel.textContent())
   expect(Number.isFinite(total)).toBe(true)
 
   await page.waitForTimeout(1000)
@@ -112,13 +137,13 @@ test('the accessible cost table contains every point and sums to the curve total
   const rowCount = await rows.count()
   expect(rowCount).toBeGreaterThan(24)
 
-  const costs = await rows.evaluateAll((elements) =>
+  const tokens = await rows.evaluateAll((elements) =>
     elements.map((row) => row.querySelectorAll('td')[2]?.textContent ?? ''),
   )
-  const sum = costs.reduce((totalCost, text) => totalCost + parseMoney(text), 0)
+  const sum = tokens.reduce((count, text) => count + parseTokens(text), 0)
   // Rounded rows can drift by a cent each; the table must not be truncated.
-  expect(Math.abs(sum - total)).toBeLessThan(0.02 * rowCount)
-  expect(parseMoney(await region.locator('tfoot td').nth(2).textContent())).toBeCloseTo(total, 2)
+  expect(sum).toBe(total)
+  expect(parseTokens(await region.locator('tfoot td').nth(2).textContent())).toBe(total)
 })
 
 test('the mobile series legend can hide a key and rescale the chart', async ({
@@ -190,11 +215,12 @@ test('groups the tables by provider and keeps the choice in the URL', async ({ p
   await expect(bifrost.getByText('deepseek-v4.1-flash', { exact: true })).toBeVisible()
 
   const leo = page.getByRole('region', { name: /Consommation Hermes leo par fournisseur/ })
-  await expect(leo.getByRole('button', { name: 'Déplier Sans fournisseur' })).toBeVisible()
+  await expect(leo.getByRole('button', { name: 'Déplier Sans fournisseur' })).toHaveCount(0)
+  await expect(leo.getByRole('button', { name: 'Déplier opencode-go' })).toBeVisible()
 
   await expect(page.getByRole('heading', { name: /Fournisseurs Bifrost/ })).toBeVisible()
   await expect(page.getByRole('group', { name: /Regroupement/ })).toBeVisible()
-  await expect(page.getByText('Bifrost · coût')).toBeVisible()
+  await expect(page.getByText('Bifrost · tokens')).toBeVisible()
   await expect(page.locator('[data-data-key*="-provider"]')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Masquer opencode-go' })).toBeVisible()
 
@@ -214,7 +240,7 @@ test('a slow filter change keeps previous data visible and announces the update'
   page,
 }) => {
   await gotoHydrated(page, '/consommation?window=1m&source=all')
-  await expect(page.getByText('Bifrost · coût')).toBeVisible()
+  await expect(page.getByText('Bifrost · tokens')).toBeVisible()
 
   await page.route('**/_serverFn/**', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1200))
@@ -228,6 +254,6 @@ test('a slow filter change keeps previous data visible and announces the update'
   await expect(periodTrigger(page)).toContainText('3 mois')
   await expect(page.getByText('Mise à jour…')).toBeVisible()
   // keepPreviousData: the old cards stay on screen until the new payload lands.
-  await expect(page.getByText('Bifrost · coût')).toBeVisible()
+  await expect(page.getByText('Bifrost · tokens')).toBeVisible()
   await page.unroute('**/_serverFn/**')
 })

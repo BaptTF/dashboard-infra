@@ -4,6 +4,7 @@ import {
   billingBreakdown,
   billingCsv,
   billingStatement,
+  consumptionInvoices,
   normalizeBillingSearch,
 } from '~/lib/billing-view'
 import type { BillingCharge, BillingMonthly } from '~/lib/types'
@@ -44,6 +45,42 @@ const charges = [
   charge('2024-01-08', 14, { provider: 'cloudflare', currency: 'USD', quality: 'invoice' }),
 ]
 const report = { charges, monthly, fetchedAt: '2024-01-09T23:05:00Z' }
+
+describe('AI consumption invoices', () => {
+  const paid = [
+    charge('2024-02-29', 8, {
+      provider: 'opencode',
+      item: 'go',
+      periodStart: '2024-01-29',
+      recurring: true,
+    }),
+    charge('2024-03-01', 12, { provider: 'opencode', item: 'go', periodStart: '2024-02-01' }),
+    charge('2024-03-01', 7, { provider: 'vercel', quality: 'invoice', currency: 'USD' }),
+  ]
+  const ledger = [
+    ...paid,
+    charge('2024-03-01', 80, { provider: 'opencode', quality: 'estimate' }),
+    charge('2024-03-01', 9, { provider: 'contabo' }),
+    charge('2024-03-01', 5, { provider: 'cloudflare', quality: 'invoice' }),
+  ]
+
+  it('uses the statement end date for declared and imported invoices, not an overlap, rate or estimate', () => {
+    const rows = consumptionInvoices(ledger, { from: '2024-02-29', to: '2024-03-01' })
+    expect(rows).toEqual(paid)
+    expect(totalsByCurrency(rows)).toEqual([
+      { currency: 'EUR', amount: 20 },
+      { currency: 'USD', amount: 7 },
+    ])
+    expect(consumptionInvoices(ledger, { from: '2024-02-29', to: '2024-02-29' })).toEqual([paid[0]])
+    expect(consumptionInvoices(ledger, { from: '2024-03-01', to: '2024-03-01' })).toEqual(
+      paid.slice(1),
+    )
+  })
+
+  it('does not invent a price for a day with usage between renewals', () => {
+    expect(consumptionInvoices(ledger, { from: '2024-02-10', to: '2024-02-10' })).toEqual([])
+  })
+})
 
 describe('billing statements', () => {
   it('uses the Paris month and compares only the same elapsed days across New Year', () => {

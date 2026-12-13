@@ -96,7 +96,7 @@ function RootComponent() {
               <footer className="text-muted-foreground border-t py-5 text-xs">
                 <div className="shell flex flex-wrap items-center justify-between gap-2">
                   <p>Prometheus · Lecture seule</p>
-                  <p>Heure de Paris · Coûts Bifrost en UTC</p>
+                  <p>Heure de Paris · Activité Bifrost en UTC</p>
                 </div>
               </footer>
             </div>

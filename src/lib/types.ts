@@ -142,7 +142,6 @@ export interface QuotaHistory {
 }
 
 export interface Totals {
-  cost: number
   tokensIn: number
   tokensOut: number
   cacheRead: number
@@ -166,7 +165,6 @@ export interface ModelSpend extends Totals {
 }
 
 export interface LeoTotals {
-  costUsd: number
   tokensIn: number
   tokensOut: number
   cacheRead: number

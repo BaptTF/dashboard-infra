@@ -5,7 +5,7 @@ import {
   buildSpendQueries,
   makeErrorReport,
   makeReport,
-  reconstructBifrostCost,
+  reconstructBifrostUsage,
   spendHistoryPlan,
 } from './spend'
 import type { PrometheusConfig, PrometheusClient } from './prometheus.server'
@@ -96,13 +96,6 @@ export async function fetchBifrostCounterRows(
   })
 }
 
-export function fetchBifrostCostRows(
-  client: PrometheusClient,
-  plan: ReturnType<typeof spendHistoryPlan>,
-): Promise<MetricSeries[]> {
-  return fetchBifrostCounterRows(client, plan, 'bifrost_cost_total')
-}
-
 export async function fetchSpendReport(
   client: PrometheusClient | null,
   config: PrometheusConfig,
@@ -136,8 +129,7 @@ export async function fetchSpendReport(
   })
   if (!client || !config.configured) return fail('PROMETHEUS_URL non configuré')
   try {
-    const [costRows, inputRows, outputRows, cacheRows, settled] = await Promise.all([
-      fetchBifrostCostRows(client, plan),
+    const [inputRows, outputRows, cacheRows, settled] = await Promise.all([
       fetchBifrostCounterRows(client, plan, BIFROST_TOKEN_METRICS[0]),
       fetchBifrostCounterRows(client, plan, BIFROST_TOKEN_METRICS[1]),
       fetchBifrostCounterRows(client, plan, BIFROST_TOKEN_METRICS[2]),
@@ -147,27 +139,27 @@ export async function fetchSpendReport(
     const samples = incomplete
       ? []
       : settled.map((result) => (result.status === 'fulfilled' ? result.value : []))
-    const [leoCost, leoTokens, leoSessions, leaCost, leaTokens, leaSessions] = samples
-    const cost = reconstructBifrostCost(costRows, plan)
+    const [leoTokens, leoSessions, leaTokens, leaSessions] = samples
+    const { series, providerSlices, input, output, cache } = reconstructBifrostUsage(plan, {
+      input: inputRows,
+      output: outputRows,
+      cache: cacheRows,
+    })
     const report = makeReport(
       now,
       id,
       {
-        cost: cost.samples,
-        input: reconstructBifrostCost(inputRows, plan).samples,
-        output: reconstructBifrostCost(outputRows, plan).samples,
-        cache: reconstructBifrostCost(cacheRows, plan).samples,
-        leoCost: leoCost ?? [],
+        input,
+        output,
+        cache,
         leoTokens: leoTokens ?? [],
         leoSessions: leoSessions ?? [],
-        leaCost: leaCost ?? [],
         leaTokens: leaTokens ?? [],
         leaSessions: leaSessions ?? [],
       },
       { mockMode: config.mockMode },
       dates,
     )
-    const { series, providerSlices } = cost
     const first = Math.min(...series.map(({ points }) => points[0]?.timestamp ?? Infinity))
     return {
       ...report,

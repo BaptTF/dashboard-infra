@@ -3,14 +3,8 @@ import { useState } from 'react'
 import { DataTable, type DataTableColumn } from '~/components/data-table'
 import { EmptyState } from '~/components/empty-state'
 import { Panel } from '~/components/panel'
-import { Badge } from '~/components/ui/badge'
-import {
-  formatCurrency,
-  formatDecimal,
-  formatPercent,
-  formatTokens,
-  formatTokensExact,
-} from '~/lib/format'
+import { formatDecimal, formatPercent, formatTokens, formatTokensExact } from '~/lib/format'
+import { tokenCount } from '~/lib/spend'
 import {
   buildHermesRows,
   buildSpendRows,
@@ -68,6 +62,14 @@ function MobileStat({ label, value, title }: { label: string; value: string; tit
   )
 }
 
+function TokenTotal({ row }: { row: SpendViewRow | HermesViewRow }) {
+  return (
+    <span className="tnum text-sm font-medium" title={formatTokensExact(tokenCount(row))}>
+      {formatTokens(tokenCount(row))}
+    </span>
+  )
+}
+
 function spendColumns(grouping: SpendGrouping): DataTableColumn<SpendViewRow>[] {
   return [
     {
@@ -81,28 +83,17 @@ function spendColumns(grouping: SpendGrouping): DataTableColumn<SpendViewRow>[] 
       cell: (row, depth) => (
         <div>
           <RowLabel label={row.label} depth={depth} />
-          {depth === 0 && row.shareOfCost != null && (
+          {depth === 0 && row.shareOfTokens != null && (
             <div className="text-muted-foreground tnum mt-1 flex items-center gap-2 text-[11px] md:hidden">
               <div className="bg-track h-1 w-16 rounded-full">
                 <div
                   className="bg-primary h-full rounded-full"
-                  style={{ width: `${100 * row.shareOfCost}%` }}
+                  style={{ width: `${100 * row.shareOfTokens}%` }}
                 />
               </div>
-              {formatPercent(row.shareOfCost)}
+              {formatPercent(row.shareOfTokens)}
             </div>
           )}
-          {row.kind === 'model' &&
-          row.cost > 0 &&
-          row.tokensIn + row.tokensOut + row.cacheRead === 0 ? (
-            <Badge
-              variant="muted"
-              className="mt-1"
-              title="Coût reconstruit sans compteur de tokens associé"
-            >
-              coût seul, sans tokens
-            </Badge>
-          ) : null}
           <dl className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] md:hidden">
             <MobileStat
               label="Entrée"
@@ -124,27 +115,27 @@ function spendColumns(grouping: SpendGrouping): DataTableColumn<SpendViewRow>[] 
       ),
     },
     {
-      key: 'cost',
-      header: 'Coût',
+      key: 'tokens',
+      header: 'Tokens',
       align: 'right',
-      cell: (row) => <span className="tnum text-sm font-medium">{formatCurrency(row.cost)}</span>,
+      cell: (row) => <TokenTotal row={row} />,
     },
     {
       key: 'part',
-      header: 'Part du coût',
+      header: 'Part des tokens',
       align: 'right',
       className: secondary,
       headerClassName: secondary,
       cell: (row, depth) =>
-        depth === 0 && row.shareOfCost != null ? (
+        depth === 0 && row.shareOfTokens != null ? (
           <div className="tnum text-muted-foreground flex items-center justify-end gap-2 text-xs">
             <div className="bg-track hidden h-1.5 w-20 rounded-full lg:block">
               <div
                 className="bg-primary h-full rounded-full"
-                style={{ width: `${100 * row.shareOfCost}%` }}
+                style={{ width: `${100 * row.shareOfTokens}%` }}
               />
             </div>
-            <span className="w-14">{formatPercent(row.shareOfCost)}</span>
+            <span className="w-14">{formatPercent(row.shareOfTokens)}</span>
           </div>
         ) : null,
     },
@@ -229,7 +220,7 @@ function hermesColumns(grouping: SpendGrouping): DataTableColumn<HermesViewRow>[
           : 'Personne · fournisseur · modèle',
       cell: (row, depth) => (
         <div>
-          <RowLabel label={row.label} depth={depth} rank={row.rank} share={row.shareOfCost} />
+          <RowLabel label={row.label} depth={depth} rank={row.rank} share={row.shareOfTokens} />
           <dl className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] md:hidden">
             <MobileStat
               label="Entrée"
@@ -261,12 +252,10 @@ function hermesColumns(grouping: SpendGrouping): DataTableColumn<HermesViewRow>[
       ),
     },
     {
-      key: 'cost',
-      header: 'Coût',
+      key: 'tokens',
+      header: 'Tokens',
       align: 'right',
-      cell: (row) => (
-        <span className="tnum text-sm font-medium">{formatCurrency(row.costUsd)}</span>
-      ),
+      cell: (row) => <TokenTotal row={row} />,
     },
     {
       key: 'in',
@@ -350,7 +339,12 @@ function hermesColumns(grouping: SpendGrouping): DataTableColumn<HermesViewRow>[
   ]
 }
 
-const sortOptions = { cost: 'Coût', tokensIn: 'Entrée', cacheRead: 'Cache lu', tokensOut: 'Sortie' }
+const sortOptions = {
+  tokens: 'Tokens',
+  tokensIn: 'Entrée',
+  cacheRead: 'Cache lu',
+  tokensOut: 'Sortie',
+}
 
 export function BifrostTable({
   report,
@@ -362,7 +356,7 @@ export function BifrostTable({
   grouping: SpendGrouping
 }) {
   const [query, setQuery] = useState('')
-  const [order, setOrder] = useState<keyof typeof sortOptions>('cost')
+  const [order, setOrder] = useState<keyof typeof sortOptions>('tokens')
   const [ascending, setAscending] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const byKey = buildSpendRows(
@@ -377,12 +371,14 @@ export function BifrostTable({
         : byKey
   const filtering = !!query.trim()
   const rows = filterSpendRows(tree, query)
+  const sortValue = (row: SpendViewRow) => (order === 'tokens' ? tokenCount(row) : row[order])
   const sortRows = (list: SpendViewRow[]): SpendViewRow[] =>
     list
       .map((row) => ({ ...row, children: sortRows(row.children) }))
       .sort(
         (a, b) =>
-          (ascending ? 1 : -1) * (a[order] - b[order]) || a.label.localeCompare(b.label, 'fr'),
+          (ascending ? 1 : -1) * (sortValue(a) - sortValue(b)) ||
+          a.label.localeCompare(b.label, 'fr'),
       )
   const heading = {
     key: 'Clés Bifrost',
@@ -488,17 +484,16 @@ export function BifrostTable({
 function spendFooter(rows: SpendViewRow[], filtering: boolean, shortened: boolean) {
   const total = rows.reduce(
     (sum, row) => ({
-      cost: sum.cost + row.cost,
       tokensIn: sum.tokensIn + row.tokensIn,
       tokensOut: sum.tokensOut + row.tokensOut,
       cacheRead: sum.cacheRead + row.cacheRead,
     }),
-    { cost: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0 },
+    { tokensIn: 0, tokensOut: 0, cacheRead: 0 },
   )
   return [
     filtering ? 'Total filtré' : shortened ? `Total · ${rows.length} lignes` : 'Total',
-    formatCurrency(total.cost),
-    total.cost > 0 ? formatPercent(1) : '—',
+    formatTokens(tokenCount(total)),
+    tokenCount(total) > 0 ? formatPercent(1) : '—',
     formatTokens(total.tokensIn),
     formatTokens(total.cacheRead),
     formatTokens(total.tokensOut),
@@ -569,14 +564,13 @@ export function HermesTable({
 function hermesFooter(rows: HermesViewRow[], personSessions?: number) {
   const total = rows.reduce(
     (sum, row) => ({
-      costUsd: sum.costUsd + row.costUsd,
       tokensIn: sum.tokensIn + row.tokensIn,
       tokensOut: sum.tokensOut + row.tokensOut,
       cacheRead: sum.cacheRead + row.cacheRead,
       cacheWrite: sum.cacheWrite + row.cacheWrite,
       sessions: sum.sessions + row.sessions,
     }),
-    { costUsd: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, sessions: 0 },
+    { tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, sessions: 0 },
   )
   const sessions = personSessions ?? total.sessions
   return [
@@ -586,7 +580,7 @@ function hermesFooter(rows: HermesViewRow[], personSessions?: number) {
         Sessions personnes {formatDecimal(sessions)}
       </span>
     </span>,
-    formatCurrency(total.costUsd),
+    formatTokens(tokenCount(total)),
     formatTokens(total.tokensIn),
     formatTokens(total.cacheRead),
     formatTokens(total.cacheWrite),

@@ -1,23 +1,29 @@
-import { Coins, Database, Layers, Users, Zap } from 'lucide-react'
+import { Database, Layers, Network, Users, Zap } from 'lucide-react'
 import { MetricCard } from '~/components/metric-card'
-import {
-  formatCurrency,
-  formatDecimal,
-  formatPercent,
-  formatTokens,
-  formatTokensExact,
-  share,
-} from '~/lib/format'
-import { sumLeo, sumPeople } from '~/lib/spend'
+import { formatDecimal, formatPercent, formatTokens, formatTokensExact, share } from '~/lib/format'
+import { sumLeo, sumPeople, tokenCount } from '~/lib/spend'
 import {
   includesAgent,
   includesBifrost,
   selectedBifrostKey,
   type SpendSource,
 } from '~/lib/spend-view'
-import type { SpendReport } from '~/lib/types'
+import type { BillingReport, CalendarDates, SpendReport } from '~/lib/types'
+import { InvoiceSummary } from './invoice-summary'
 
-export function SpendSummary({ report, source }: { report: SpendReport; source: SpendSource }) {
+export function SpendSummary({
+  report,
+  source,
+  dates,
+  billing,
+  billingError,
+}: {
+  report: SpendReport
+  source: SpendSource
+  dates: Required<CalendarDates>
+  billing?: BillingReport
+  billingError: boolean
+}) {
   const selectedKey = selectedBifrostKey(source)
   const people = selectedKey
     ? report.people.filter((person) => person.virtualKey === selectedKey)
@@ -26,21 +32,16 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
   const leo = sumLeo(report.leo, report.leoOther)
   const lea = sumLeo(report.lea, report.leaOther)
   const cacheShare = share(bifrost.cacheRead, bifrost.tokensIn)
-  const bifrostTokens = bifrost.tokensIn + bifrost.tokensOut
+  const bifrostTokens = tokenCount(bifrost)
   const hasBifrostData =
-    bifrost.cost !== 0 ||
-    bifrost.tokensIn !== 0 ||
-    bifrost.tokensOut !== 0 ||
-    bifrost.cacheRead !== 0
+    bifrost.tokensIn !== 0 || bifrost.tokensOut !== 0 || bifrost.cacheRead !== 0
   const hasLeoData =
-    leo.costUsd !== 0 ||
     leo.sessions !== 0 ||
     leo.tokensIn !== 0 ||
     leo.tokensOut !== 0 ||
     leo.cacheRead !== 0 ||
     leo.cacheWrite !== 0
   const hasLeaData =
-    lea.costUsd !== 0 ||
     lea.sessions !== 0 ||
     lea.tokensIn !== 0 ||
     lea.tokensOut !== 0 ||
@@ -60,29 +61,31 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
   for (const person of people) {
     if (person.origin !== 'bifrost') continue
     for (const provider of person.providers) {
-      for (const { model, cost } of provider.models)
-        models.set(model, (models.get(model) ?? 0) + cost)
+      for (const row of provider.models)
+        models.set(row.model, (models.get(row.model) ?? 0) + tokenCount(row))
     }
   }
   const top = [...models].sort((a, b) => b[1] - a[1])[0]
 
-  if (!showBifrost && !showHermes) return null
+  const invoices = source === 'all' && (
+    <InvoiceSummary dates={dates} billing={billing} failed={billingError} />
+  )
+  if (!showBifrost && !showHermes) return invoices
 
   return (
     <div className="grid grid-cols-2 items-stretch gap-3 lg:grid-cols-4 lg:gap-5">
+      {invoices}
       {showBifrost ? (
         <>
-          <MetricCard
-            label="Bifrost · coût"
-            value={formatCurrency(bifrost.cost)}
-            hint={
-              selectedKey
-                ? `Clé ${selectedKey}`
-                : `${people.length} clé${people.length > 1 ? 's' : ''} · ${models.size} modèle${models.size > 1 ? 's' : ''}`
-            }
-            icon={Coins}
-            tone="primary"
-          />
+          {source !== 'all' && (
+            <MetricCard
+              label="Modèles utilisés"
+              value={formatDecimal(models.size)}
+              hint={selectedKey ?? `${people.length} clé${people.length > 1 ? 's' : ''} Bifrost`}
+              icon={Network}
+              tone="primary"
+            />
+          )}
           <MetricCard
             label="Bifrost · tokens"
             value={formatTokens(bifrostTokens)}
@@ -120,14 +123,14 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
       ) : showBifrost ? (
         <MetricCard
           label="Premier modèle"
-          value={top && top[1] > 0 ? formatPercent(share(top[1], bifrost.cost)) : '—'}
+          value={top && top[1] > 0 ? formatPercent(share(top[1], bifrostTokens)) : '—'}
           hint={
             top && top[1] > 0 ? (
               <span className="block truncate" title={top[0]}>
-                {top[0] || 'Modèle inconnu'} · part du coût
+                {top[0] || 'Modèle inconnu'} · part des tokens
               </span>
             ) : (
-              'Aucun coût ventilé'
+              'Aucun token ventilé'
             )
           }
           icon={Layers}

@@ -119,7 +119,7 @@ test('mobile tables keep tokens, cache and sessions reachable without horizontal
   await expect(hermesRow.getByText('Sessions', { exact: true })).toBeVisible()
 })
 
-test('cost chart uses UTC fine buckets on desktop and mobile', async ({ page }) => {
+test('token chart uses UTC fine buckets on desktop and mobile', async ({ page }) => {
   await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=day')
   await expect(page.locator('[data-data-key="bifrost-1m-day"]')).toHaveAttribute(
     'data-x-label-mode',
@@ -138,7 +138,9 @@ test('cost chart uses UTC fine buckets on desktop and mobile', async ({ page }) 
   await expect(page.getByRole('list', { name: 'Légende des séries' })).toBeVisible()
 })
 
-test('cost history shows fine UTC buckets in the tooltip and table', async ({ page }, testInfo) => {
+test('token history shows fine UTC buckets in the tooltip and table', async ({
+  page,
+}, testInfo) => {
   await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=fine')
   const chart = page.locator('[data-data-key="bifrost-1m-hour"]')
   await chart.scrollIntoViewIfNeeded()
@@ -164,6 +166,7 @@ test('cost history shows fine UTC buckets in the tooltip and table', async ({ pa
     const tooltip = await hoverChart(page)
     if (!tooltip) return
     await expect(tooltip).toBeVisible()
+    await expect(tooltip).not.toContainText(/[$€]/)
     const firstLine = (await tooltip.innerText()).split('\n')[0]?.trim() ?? ''
     // Fine UTC bucket: date and time, never the Paris offset.
     expect(firstLine).toMatch(/^\d{1,2}\s+\S+\s+\d{4},?\s+\d{2}:\d{2}$/)

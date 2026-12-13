@@ -11,7 +11,8 @@ import {
   totalsByCurrency,
 } from './billing'
 import { monthStart, moveDay, parisDay } from './dates'
-import type { BillingCharge, BillingReport } from './types'
+import { normalizeProvider } from './providers'
+import type { BillingCharge, BillingReport, CalendarDates } from './types'
 
 export interface BillingSearch {
   view?: 'rates'
@@ -64,6 +65,23 @@ function unique(values: string[]) {
   return [...new Set(values)].sort()
 }
 
+function isInvoice(row: BillingCharge) {
+  return row.quality === 'invoice' || row.quality === 'declared'
+}
+
+export function consumptionInvoices(
+  charges: BillingCharge[],
+  { from, to }: Required<CalendarDates>,
+) {
+  return charges.filter(
+    (row) =>
+      isInvoice(row) &&
+      normalizeProvider(row.provider) !== 'other' &&
+      row.periodEnd >= from &&
+      row.periodEnd <= to,
+  )
+}
+
 export function billingStatement(
   report: Pick<BillingReport, 'charges' | 'monthly' | 'fetchedAt'>,
   search: BillingSearch,
@@ -71,7 +89,7 @@ export function billingStatement(
   const today = parisDay(new Date(report.fetchedAt))
   const current = today.slice(0, 7)
   const field = search.basis === 'start' ? 'periodStart' : 'periodEnd'
-  const invoices = report.charges.filter((row) => row.quality !== 'estimate')
+  const invoices = report.charges.filter(isInvoice)
   const providers = unique(invoices.map((row) => row.provider))
   const accounts = unique(
     invoices.filter((row) => row.provider === search.provider).map((row) => row.account),

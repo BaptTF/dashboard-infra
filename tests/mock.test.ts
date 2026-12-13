@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { PrometheusClient } from '~/lib/prometheus.server'
 import {
-  buildSpendCostQuery,
+  buildSpendCounterQuery,
   groupSpendCurveByProvider,
-  reconstructBifrostCost,
+  reconstructBifrostUsage,
   spendHistoryPlan,
   sumPeople,
 } from '~/lib/spend'
@@ -164,7 +164,7 @@ describe('deterministic Prometheus mock', () => {
     const response = handlePrometheusRequest(
       '/api/v1/query_range',
       new URLSearchParams({
-        query: buildSpendCostQuery(),
+        query: buildSpendCounterQuery('bifrost_input_tokens_total'),
         start: String(plan.queryFrom.getTime() / 1000),
         end: String(now.getTime() / 1000),
         step: String(plan.queryStepSeconds),
@@ -174,16 +174,15 @@ describe('deterministic Prometheus mock', () => {
     )
     const rows = matrix(response)
     expect(rows.length).toBeGreaterThan(7)
-    const { series, samples } = reconstructBifrostCost(
-      rows.map((row) => ({
+    const { series, input: samples } = reconstructBifrostUsage(plan, {
+      input: rows.map((row) => ({
         labels: row.metric,
         points: row.values.map(([timestamp, value]) => ({
           timestamp,
           value: Number(value),
         })),
       })),
-      plan,
-    )
+    })
     expect(series.some((entry) => entry.virtualKey === 'hermes-leo')).toBe(true)
     expect(series.some((entry) => entry.virtualKey === 'hermes-lea')).toBe(true)
     // Live counters really benefit from the hourly bucket.
@@ -195,13 +194,13 @@ describe('deterministic Prometheus mock', () => {
     // The isolated backfill point is charged as a first day of activity.
     const isolated = series.find((entry) => entry.virtualKey === 'backfill-isolated')
     expect(isolated?.points).toHaveLength(1)
-    expect(isolated?.points[0]?.value).toBeCloseTo(0.75)
+    expect(isolated?.points[0]?.value).toBe(750)
 
     // A late backfill model is charged from zero, without a false spike.
     const late = samples
       .filter((entry) => entry.labels.model === 'late-backfill-model')
       .reduce((sum, entry) => sum + entry.value, 0)
-    expect(late).toBeCloseTo(2.8)
+    expect(late).toBe(2800)
 
     // Every key has a curve total equal to its model total.
     for (const entry of series) {
@@ -305,7 +304,24 @@ const config: PrometheusConfig = {
   timeoutMs: 5_000,
 }
 
-describe('report and history share one Bifrost cost truth', () => {
+describe('report and history share the same Bifrost token counters', () => {
+  it('does not fetch or serialize API-equivalent prices for any source', async () => {
+    const queries: string[] = []
+    const client = new PrometheusClient(config.baseUrl!, 5000, async (input) => {
+      const url = new URL(String(input))
+      queries.push(url.searchParams.get('query') ?? '')
+      return Response.json(
+        handlePrometheusRequest(url.pathname, url.searchParams, 'nominal', now).body,
+      )
+    })
+    const report = await fetchSpendReport(client, config, '1m', now)
+    expect(report.error).toBeUndefined()
+    expect(queries.join(' ')).not.toMatch(/bifrost_cost|hermes_window_cost/)
+    expect(JSON.stringify(report)).not.toMatch(/"cost(?:Usd)?":/)
+    expect(report.leo.length).toBeGreaterThan(0)
+    expect(report.lea.length).toBeGreaterThan(0)
+  })
+
   it('reads a closed range once without pulling in today’s counters or Hermes gauges', async () => {
     const calls: URL[] = []
     const client = new PrometheusClient(config.baseUrl!, 5000, async (input) => {
@@ -324,7 +340,7 @@ describe('report and history share one Bifrost cost truth', () => {
     expect(report.leo).toEqual([])
     expect(calls.every((url) => url.pathname.endsWith('/query_range'))).toBe(true)
     expect(
-      calls.filter((url) => url.searchParams.get('query')?.includes('bifrost_cost_total')),
+      calls.filter((url) => url.searchParams.get('query')?.includes('bifrost_input_tokens_total')),
     ).toHaveLength(2)
     expect(
       calls.every(
@@ -333,7 +349,7 @@ describe('report and history share one Bifrost cost truth', () => {
     ).toBe(true)
   })
 
-  it('makes the curve sum equal each key cost for 1m, 3m and all', async () => {
+  it('sums input and output exactly once for each key and provider for 1m, 3m and all', async () => {
     const client = mockClient()
     for (const window of ['1m', '3m', 'all'] as const) {
       const report = await fetchSpendReport(client, config, window, now)
@@ -348,14 +364,14 @@ describe('report and history share one Bifrost cost truth', () => {
       for (const entry of history.series) {
         const curve = entry.points.reduce((sum, point) => sum + point.value, 0)
         const person = report.people.find((row) => row.virtualKey === entry.virtualKey)
-        expect(person?.cost).toBeCloseTo(curve)
+        expect(person!.tokensIn + person!.tokensOut).toBeCloseTo(curve)
       }
-      const bifrost = sumPeople(report.people, 'bifrost').cost
+      const bifrost = sumPeople(report.people, 'bifrost')
       const curve = history.series.reduce(
         (sum, entry) => sum + entry.points.reduce((total, point) => total + point.value, 0),
         0,
       )
-      expect(bifrost).toBeCloseTo(curve)
+      expect(bifrost.tokensIn + bifrost.tokensOut).toBeCloseTo(curve)
       const providerCurve = groupSpendCurveByProvider(history.providerSlices).reduce(
         (sum, entry) => sum + entry.points.reduce((total, point) => total + point.value, 0),
         0,

@@ -1121,7 +1121,16 @@ function billingSamples(now: Date, scenario: MockScenario, query: string): PromS
       charge('contabo', 'vps', 'vps', 'vps', 'EUR', 'declared', previous, 7),
       charge('contabo', 'vps', 'vps', 'vps', 'EUR', 'declared', older, 7),
       charge('cloudflare', 'main', 'invoice', 'invoice-demo', 'EUR', 'invoice', current, 4.2),
-      charge('opencode', 'b', 'go', 'go', 'USD', 'declared', current, 10),
+      charge(
+        'opencode',
+        'b',
+        'go',
+        'go',
+        'USD',
+        'declared',
+        { start: previous.start, end: current.start },
+        10,
+      ),
     ]
   }
   if (query.includes('billing_monthly_amount')) {
@@ -1434,9 +1443,17 @@ function spendHistory(model: MockModel, params: URLSearchParams, metric: string)
     const liveValues: [number, string][] = []
     for (let timestamp = start; timestamp <= end; timestamp += step) {
       const backfill = historyBackfillCumulative(model, person, timestamp)
-      if (backfill != null) backfillValues.push([timestamp, (backfill * scale).toFixed(6)])
+      if (backfill != null)
+        backfillValues.push([
+          timestamp,
+          (backfill * scale).toFixed(metric === 'bifrost_cost_total' ? 6 : 0),
+        ])
       const live = historyLiveCumulative(model, person, timestamp)
-      if (live != null) liveValues.push([timestamp, (live * scale).toFixed(6)])
+      if (live != null)
+        liveValues.push([
+          timestamp,
+          (live * scale).toFixed(metric === 'bifrost_cost_total' ? 6 : 0),
+        ])
     }
     if (backfillValues.length > 0) {
       rows.push({
@@ -1461,14 +1478,14 @@ function spendHistory(model: MockModel, params: URLSearchParams, metric: string)
     }
   }
 
-  if (metric !== 'bifrost_cost_total') return { status: 200, body: matrix(rows) }
+  if (metric !== 'bifrost_input_tokens_total') return { status: 200, body: matrix(rows) }
 
   // A backfill model appears late with a non-zero first day: its delta from
   // zero is valid, not a spike caused by aggregating keys before deltas.
   const lateStart = Math.floor((model.now.getTime() / 1000 - 3 * DAY) / step) * step
   const lateValues: [number, string][] = [
-    [lateStart, '2.5'],
-    [lateStart + step, '2.8'],
+    [lateStart, '2500'],
+    [lateStart + step, '2800'],
   ]
   rows.push({
     metric: {
@@ -1485,7 +1502,7 @@ function spendHistory(model: MockModel, params: URLSearchParams, metric: string)
   const isolatedValues: [number, string][] = []
   for (let timestamp = start; timestamp <= end; timestamp += step) {
     if (timestamp >= isolatedTarget && timestamp < isolatedTarget + step) {
-      isolatedValues.push([timestamp, '0.75'])
+      isolatedValues.push([timestamp, '750'])
     }
   }
   if (isolatedValues.length > 0) {

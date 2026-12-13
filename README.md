@@ -4,11 +4,11 @@ Tableau de bord de monitoring des **abonnements IA** et de la **consommation Bif
 
 Trois vues, une même source serveur :
 
-| Route                              | Contenu                                                                                                                                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/` — **Abonnements**              | Historique et état des quotas, comptes à surveiller, poids Bifrost, crédits Vercel et détails par abonnement.                                                                                    |
-| `/consommation` — **Consommation** | Quatre indicateurs utiles (coût et tokens Bifrost, cache, sessions Hermes), drill-down personne → fournisseur → modèle, filtre de source cohérent et courbe de coût avec granularité adaptative. |
-| `/facturation` — **Facturation**   | Tarifs mensuels et annuels, achats ponctuels et factures par fournisseur, avec totaux par devise.                                                                                                |
+| Route                              | Contenu                                                                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `/` — **Abonnements**              | Historique et état des quotas, comptes à surveiller, poids Bifrost, crédits Vercel et détails par abonnement.                       |
+| `/consommation` — **Consommation** | Factures IA enregistrées, tokens et cache Bifrost, sessions Hermes, détail par clé, fournisseur ou modèle et historique des tokens. |
+| `/facturation` — **Facturation**   | Tarifs mensuels et annuels, achats ponctuels et factures par fournisseur, avec totaux par devise.                                   |
 
 L'interface est en français, les heures et fenêtres calendaires sont en **Europe/Paris**. Thème clair, sombre ou système, avec bascule manuelle persistée. Aucune donnée de production n'est versionnée dans ce dépôt public : le mock et les fixtures sont entièrement anonymisés.
 
@@ -141,19 +141,19 @@ Les poids restent dans la carte **OpenCode**, avec la fraîcheur du sidecar sur 
 
 Le portage reprend les règles de `internal/spend/client.go` :
 
-- **Bifrost coût** : une seule reconstruction depuis le compteur cumulatif brut `bifrost_cost_total`, avec baseline avant la période et redémarrages traités. La courbe et les totaux Bifrost (cartes, tableau, fournisseur, modèle) partagent exactement la même source.
-- **Bifrost tokens/cache** : `increase()` sur `bifrost_input_tokens_total`, `bifrost_output_tokens_total`, `bifrost_cache_read_input_tokens_total`. Les compteurs redémarrent avec le gateway.
-- **Hermes** : valeur courante des jauges `hermes_window_cost_usd`, `hermes_window_tokens`, `hermes_window_sessions` pour `agent="leo"` et `agent="lea"`. C'est une vue par personne distincte des compteurs Bifrost : les noms de modèles et le périmètre des sessions peuvent différer (écart connu, par exemple `claude-opus-5-5` absent de certaines jauges). Le compteur Bifrost reste la référence.
-- Toutes les clés Bifrost sont incluses, y compris `hermes-lea` et `hermes-leo`. Les tableaux Hermes ne sont jamais ajoutés au tableau Bifrost. Les lignes de modèle dont le coût n'a pas de compteur de tokens sont marquées « coût seul ».
+- **Factures IA** : seuls les montants `billing_charge_amount` des fournisseurs IA reconnus, de qualité `invoice` ou `declared`, sont retenus par devise et par date de fin de période. Pas de tarif en cours, de prix catalogue ni d’équivalent API. Une facture partagée n’est pas ventilée entre les clés.
+- **Bifrost tokens/cache** : les cartes, la courbe et les tableaux utilisent les mêmes compteurs `bifrost_input_tokens_total` et `bifrost_output_tokens_total`. Le cache lu (`bifrost_cache_read_input_tokens_total`) est détaillé sans être ajouté au total.
+- **Hermes** : valeur courante des jauges `hermes_window_tokens`, `hermes_window_sessions` pour `agent="leo"` et `agent="lea"`. C'est une vue par personne distincte des compteurs Bifrost : les noms de modèles et le périmètre des sessions peuvent différer.
+- Toutes les clés Bifrost sont incluses, y compris `hermes-lea` et `hermes-leo`. Les tableaux Hermes ne sont jamais ajoutés au tableau Bifrost.
 - Les séries Hermes sans fournisseur sont ignorées dès qu'une ventilation par fournisseur existe (ancien exporter).
 - Le cache Hermes reste hors de l'entrée ; la vue Bifrost compte le cache lu dans sa colonne dédiée.
 - Les sessions de modèle ne sont pas additionnées au total d'une personne (une session peut utiliser plusieurs modèles).
 - Les périodes `1m`, `3m`, `6m`, `1y` sont calendaires, depuis le 1er à 00:00 **Europe/Paris**. `all` (« Depuis le début ») cherche au maximum deux ans et affiche depuis la première donnée réellement disponible.
-- Les buckets de coût sont en **UTC** et libellés comme tels ; la période sélectionnée reste en Europe/Paris.
+- Les créneaux d’activité sont en **UTC** ; la période sélectionnée reste en Europe/Paris.
 
-Le drill-down personne → fournisseur → modèle est local et accessible au clavier. Le filtre de source pilote à la fois les cartes, les tableaux et la courbe : choisir Léo ou Léa affiche la clé Bifrost `hermes-leo` ou `hermes-lea` (cartes, tableau et courbe) et conserve le détail Hermes par personne quand la jauge existe. En « Depuis le début », les jauges Hermes ne sont pas exportées : un message l'indique et le total Bifrost de la clé reste affiché. Quatre indicateurs suffisent (coût Bifrost, tokens entrée + sortie, cache, sessions Hermes), les notes techniques sont repliées dans un unique `<details>`.
+Le filtre de source pilote les cartes, les tableaux et la courbe. Seule la vue « Tout » affiche les factures. Choisir Léo ou Léa affiche la clé Bifrost `hermes-leo` ou `hermes-lea` et conserve le détail Hermes par personne quand la jauge existe.
 
-La courbe de coût Bifrost est reconstruite depuis le **compteur brut cumulatif** `bifrost_cost_total`, dédupliqué et **groupé par clé, fournisseur, modèle et backfill** : chaque série garde son identité, donc l'apparition ou la disparition d'une série ne provoque ni chute ni faux pic. Une requête de référence quotidienne couvre jusqu'à deux ans pour trouver un **baseline avant la période** (dernier échantillon ≤ début). Sans baseline, le premier échantillon est chargé depuis zéro : c'est le premier jour d'activité d'un backfill, ou le coût depuis reset d'un compteur live. Une baisse est un redémarrage (`delta = valeur courante`), puis les deltas sont agrégés : bucket fin pour le live, jour UTC pour le backfill. Les coûts backfill restent datés au jour consommé (échantillons souvent à 23:59 UTC) et ne sont jamais répartis artificiellement sur des buckets horaires ; les compteurs live profitent de la granularité fine. Granularité live : `1m` = 1 h, `3m` = 6 h, `6m` = 12 h, `1y`/`all` = 1 jour ; le backfill reste journalier. Le jour UTC à cheval sur le début de période est exclu du backfill, faute d'historique horaire pour le découper honnêtement. **La somme des points de la courbe par clé égale son coût Bifrost affiché** (tolérance d'arrondi), quel que soit le bucket ; le tableau accessible contient tous les points et un total exact, il n'est jamais tronqué. La courbe ne fabrique jamais de points intermédiaires. Un clic sur une clé dans la légende masque sa courbe et recale l'axe Y ; la carte Bifrost reste le total de toutes les clés. La légende mobile est cliquable et accessible au clavier. Le zoom est conservé lors d'un rafraîchissement de la même période et réinitialisé quand la fenêtre ou la période change.
+La courbe additionne les tokens en entrée et en sortie après reconstruction indépendante des deux compteurs, par clé, fournisseur, modèle et backfill. Le dernier relevé avant la période sert de référence. Sans référence ou après un redémarrage, la valeur du compteur est comptée depuis zéro. Les relevés historiques restent datés au jour UTC consommé, sans découpage horaire artificiel. Le jour UTC à cheval sur le début de période est exclu du backfill. Les relevés en direct utilisent une précision de 15 minutes à un jour. Le tableau accessible contient tous les points et le total exact.
 
 ## Architecture et sécurité
 

@@ -22,7 +22,7 @@ import {
   stackBars,
 } from '~/lib/chart-series'
 import { formatParisDateTime, formatParisDay, formatUtcDate, formatUtcDayTime } from '~/lib/dates'
-import { formatCurrency, formatPercent, formatTokens } from '~/lib/format'
+import { formatPercent, formatTokens, formatTokensExact } from '~/lib/format'
 import { useTheme } from './theme-provider'
 import { EmptyState } from './empty-state'
 
@@ -95,7 +95,7 @@ function RankedLegend({
       <div className="mb-2 flex h-7 items-center justify-between gap-1">
         <h3 className="text-sm font-semibold">{title}</h3>
         {visible.length === entries.length ? (
-          <span className="text-muted-foreground text-xs">Part du coût</span>
+          <span className="text-muted-foreground text-xs">Part des tokens</span>
         ) : (
           <button
             className="text-primary text-xs font-medium hover:underline"
@@ -145,7 +145,9 @@ function RankedLegend({
                 >
                   {name}
                 </span>
-                <span className="font-semibold">{formatCurrency(amount)}</span>
+                <span className="font-semibold" title={formatTokensExact(amount)}>
+                  {formatTokens(amount)}
+                </span>
                 <span className="text-muted-foreground w-14 shrink-0 text-right text-xs">
                   {formatPercent(amount / total)}
                 </span>
@@ -160,8 +162,8 @@ function RankedLegend({
       >
         <span>
           {visible.length === entries.length
-            ? `Total courbe : ${formatCurrency(total)}`
-            : `Visible : ${formatCurrency(subtotal)} sur ${formatCurrency(total)}`}
+            ? `Total courbe : ${formatTokensExact(total)}`
+            : `Visible : ${formatTokens(subtotal)} sur ${formatTokens(total)}`}
         </span>
         <span>
           {visible.length}/{entries.length} séries
@@ -203,9 +205,8 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#039;')
 }
 
-function formatValue(value: number, unit: 'percent' | 'currency' | 'tokens'): string {
+function formatValue(value: number, unit: 'percent' | 'tokens'): string {
   if (unit === 'percent') return formatPercent(value)
-  if (unit === 'currency') return formatCurrency(value)
   return formatTokens(value)
 }
 
@@ -289,7 +290,7 @@ export function Chart({
   variant = 'line',
 }: {
   series: ChartSeries[]
-  unit: 'percent' | 'currency' | 'tokens'
+  unit: 'percent' | 'tokens'
   ariaLabel: string
   description?: string
   height?: number

@@ -9,7 +9,7 @@ import type {
   ProviderSpend,
   SpendOrigin,
 } from './types'
-import { addTotals, emptyTotals } from './spend'
+import { addTotals, emptyTotals, tokenCount } from './spend'
 
 export type SpendSource = 'all' | 'bifrost' | 'leo' | 'lea'
 
@@ -56,14 +56,13 @@ export interface SpendViewRow {
   origin: SpendOrigin
   provider: string
   model: string
-  cost: number
   tokensIn: number
   tokensOut: number
   cacheRead: number
   /** Set on a provider grouping's top rows: 1 is the most expensive. */
   rank?: number
   /** Share of the top-level cost in a provider grouping. */
-  shareOfCost?: number
+  shareOfTokens?: number
   children: SpendViewRow[]
 }
 
@@ -75,7 +74,6 @@ function personToRow(person: PersonSpend): SpendViewRow {
     origin: person.origin,
     provider: '',
     model: '',
-    cost: person.cost,
     tokensIn: person.tokensIn,
     tokensOut: person.tokensOut,
     cacheRead: person.cacheRead,
@@ -91,7 +89,6 @@ function providerToRow(person: string, provider: ProviderSpend): SpendViewRow {
     origin: 'bifrost',
     provider: provider.provider,
     model: '',
-    cost: provider.cost,
     tokensIn: provider.tokensIn,
     tokensOut: provider.tokensOut,
     cacheRead: provider.cacheRead,
@@ -107,7 +104,6 @@ function modelToRow(person: string, provider: string, model: ModelSpend): SpendV
     origin: 'bifrost',
     provider,
     model: model.model,
-    cost: model.cost,
     tokensIn: model.tokensIn,
     tokensOut: model.tokensOut,
     cacheRead: model.cacheRead,
@@ -118,12 +114,11 @@ function modelToRow(person: string, provider: string, model: ModelSpend): SpendV
 export function buildSpendRows(people: PersonSpend[], origin?: SpendOrigin): SpendViewRow[] {
   return assignRanks(
     people.filter((person) => origin == null || person.origin === origin).map(personToRow),
-    (row) => row.cost,
   )
 }
 
-function bySpendCost(a: SpendViewRow, b: SpendViewRow): number {
-  return b.cost - a.cost || a.label.localeCompare(b.label, 'fr')
+function byTokens(a: SpendViewRow | HermesViewRow, b: SpendViewRow | HermesViewRow): number {
+  return tokenCount(b) - tokenCount(a) || a.label.localeCompare(b.label, 'fr')
 }
 
 export function groupSpendByModel(rows: SpendViewRow[]) {
@@ -152,8 +147,8 @@ export function groupSpendByModel(rows: SpendViewRow[]) {
       }
     }
   }
-  for (const row of [...models.values(), ...providers.values()]) row.children.sort(bySpendCost)
-  return assignRanks([...models.values()].sort(bySpendCost), (row) => row.cost)
+  for (const row of [...models.values(), ...providers.values()]) row.children.sort(byTokens)
+  return assignRanks([...models.values()])
 }
 
 export function filterSpendRows(rows: SpendViewRow[], text: string): SpendViewRow[] {
@@ -165,7 +160,7 @@ export function filterSpendRows(rows: SpendViewRow[], text: string): SpendViewRo
     if (!children.length) return []
     return [{ ...row, children, ...children.reduce(addTotals, emptyTotals()) }]
   }
-  return assignRanks(rows.flatMap(filter).sort(bySpendCost), (row) => row.cost)
+  return assignRanks(rows.flatMap(filter))
 }
 
 /**
@@ -185,7 +180,6 @@ export function groupSpendByProvider(rows: SpendViewRow[]): SpendViewRow[] {
           origin: provider.origin,
           provider: provider.provider,
           model: '',
-          cost: 0,
           tokensIn: 0,
           tokensOut: 0,
           cacheRead: 0,
@@ -193,7 +187,6 @@ export function groupSpendByProvider(rows: SpendViewRow[]): SpendViewRow[] {
         }
         groups.set(provider.provider, group)
       }
-      group.cost += provider.cost
       group.tokensIn += provider.tokensIn
       group.tokensOut += provider.tokensOut
       group.cacheRead += provider.cacheRead
@@ -204,7 +197,6 @@ export function groupSpendByProvider(rows: SpendViewRow[]): SpendViewRow[] {
         origin: person.origin,
         provider: provider.provider,
         model: '',
-        cost: provider.cost,
         tokensIn: provider.tokensIn,
         tokensOut: provider.tokensOut,
         cacheRead: provider.cacheRead,
@@ -212,8 +204,8 @@ export function groupSpendByProvider(rows: SpendViewRow[]): SpendViewRow[] {
       })
     }
   }
-  for (const group of groups.values()) group.children.sort(bySpendCost)
-  return assignRanks([...groups.values()].sort(bySpendCost), (row) => row.cost)
+  for (const group of groups.values()) group.children.sort(byTokens)
+  return assignRanks([...groups.values()])
 }
 
 export interface HermesViewRow {
@@ -223,7 +215,6 @@ export interface HermesViewRow {
   kind: 'person' | 'provider' | 'model'
   provider: string
   model: string
-  costUsd: number
   tokensIn: number
   tokensOut: number
   cacheRead: number
@@ -232,7 +223,7 @@ export interface HermesViewRow {
   /** Set on a provider grouping's top rows: 1 is the most expensive. */
   rank?: number
   /** Share of the top-level cost in a provider grouping. */
-  shareOfCost?: number
+  shareOfTokens?: number
   /**
    * `detail` hides a rolled-up count: model sessions stay on the children.
    * `scoped` is the count for one provider, `model` for one model. Neither is
@@ -244,7 +235,6 @@ export interface HermesViewRow {
 
 function totals(user: LeoTotals) {
   return {
-    costUsd: user.costUsd,
     tokensIn: user.tokensIn,
     tokensOut: user.tokensOut,
     cacheRead: user.cacheRead,
@@ -321,16 +311,14 @@ function nearlyZero(value: number): number {
 function unattributedHermesSlice(person: HermesViewRow): HermesViewRow | null {
   const covered = person.children.reduce(
     (total, child) => ({
-      costUsd: total.costUsd + child.costUsd,
       tokensIn: total.tokensIn + child.tokensIn,
       tokensOut: total.tokensOut + child.tokensOut,
       cacheRead: total.cacheRead + child.cacheRead,
       cacheWrite: total.cacheWrite + child.cacheWrite,
     }),
-    { costUsd: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0 },
+    { tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0 },
   )
   const slice = {
-    costUsd: nearlyZero(person.costUsd - covered.costUsd),
     tokensIn: nearlyZero(person.tokensIn - covered.tokensIn),
     tokensOut: nearlyZero(person.tokensOut - covered.tokensOut),
     cacheRead: nearlyZero(person.cacheRead - covered.cacheRead),
@@ -340,7 +328,6 @@ function unattributedHermesSlice(person: HermesViewRow): HermesViewRow | null {
     sessions: 0,
   }
   if (
-    slice.costUsd === 0 &&
     slice.tokensIn === 0 &&
     slice.tokensOut === 0 &&
     slice.cacheRead === 0 &&
@@ -361,10 +348,6 @@ function unattributedHermesSlice(person: HermesViewRow): HermesViewRow | null {
   }
 }
 
-function byHermesCost(a: HermesViewRow, b: HermesViewRow): number {
-  return b.costUsd - a.costUsd || a.label.localeCompare(b.label, 'fr')
-}
-
 /**
  * Lifts each provider above the people that use it. Cost and tokens that have
  * no provider stay under « Sans fournisseur ». Sessions counted once per
@@ -383,7 +366,6 @@ export function groupHermesByProvider(rows: HermesViewRow[]): HermesViewRow[] {
         kind: 'provider',
         provider: key === UNATTRIBUTED_PROVIDER ? '' : key,
         model: '',
-        costUsd: 0,
         tokensIn: 0,
         tokensOut: 0,
         cacheRead: 0,
@@ -398,7 +380,6 @@ export function groupHermesByProvider(rows: HermesViewRow[]): HermesViewRow[] {
   }
 
   const add = (group: HermesViewRow, child: HermesViewRow) => {
-    group.costUsd += child.costUsd
     group.tokensIn += child.tokensIn
     group.tokensOut += child.tokensOut
     group.cacheRead += child.cacheRead
@@ -418,7 +399,6 @@ export function groupHermesByProvider(rows: HermesViewRow[]): HermesViewRow[] {
         kind: 'person',
         provider: provider.provider,
         model: '',
-        costUsd: provider.costUsd,
         tokensIn: provider.tokensIn,
         tokensOut: provider.tokensOut,
         cacheRead: provider.cacheRead,
@@ -432,18 +412,16 @@ export function groupHermesByProvider(rows: HermesViewRow[]): HermesViewRow[] {
     if (remainder) add(ensure(UNATTRIBUTED_PROVIDER, 'Sans fournisseur'), remainder)
   }
 
-  for (const group of groups.values()) group.children.sort(byHermesCost)
-  return assignRanks([...groups.values()].sort(byHermesCost), (row) => row.costUsd)
+  for (const group of groups.values()) group.children.sort(byTokens)
+  return assignRanks([...groups.values()])
 }
 
-function assignRanks<T extends { rank?: number; shareOfCost?: number }>(
-  rows: T[],
-  cost: (row: T) => number,
-): T[] {
-  const total = rows.reduce((sum, row) => sum + cost(row), 0)
+function assignRanks<T extends SpendViewRow | HermesViewRow>(rows: T[]): T[] {
+  rows.sort(byTokens)
+  const total = rows.reduce((sum, row) => sum + tokenCount(row), 0)
   for (const [index, row] of rows.entries()) {
     row.rank = index + 1
-    row.shareOfCost = total > 0 ? cost(row) / total : undefined
+    row.shareOfTokens = total > 0 ? tokenCount(row) / total : undefined
   }
   return rows
 }

@@ -14,9 +14,9 @@ import { SpendSummary } from '~/components/consumption/spend-summary'
 import { BifrostTable, HermesTable } from '~/components/consumption/spend-tables'
 import { SourceNotes } from '~/components/consumption/source-notes'
 import { UpdateIndicator } from '~/components/update-indicator'
-import { normalizePeriod } from '~/lib/dates'
+import { calendarSelection, normalizePeriod } from '~/lib/dates'
 import { hasHermesWindow } from '~/lib/spend'
-import { consumptionReportQueryOptions } from '~/lib/queries'
+import { billingReportQueryOptions, consumptionReportQueryOptions } from '~/lib/queries'
 import {
   includesAgent,
   includesBifrost,
@@ -50,11 +50,17 @@ export const Route = createFileRoute('/consommation')({
       bucket: search.bucket === 'day' || search.bucket === 'fine' ? search.bucket : undefined,
     }
   },
-  loaderDeps: ({ search: { window, from, to } }) => ({ window, from, to }),
+  loaderDeps: ({ search: { window, from, to, source } }) => ({
+    window,
+    from,
+    to,
+    invoices: source === 'all',
+  }),
   loader: async ({ context, deps }) => {
-    const request = context.queryClient.prefetchQuery(
-      consumptionReportQueryOptions(deps.window, deps),
-    )
+    const request = Promise.all([
+      context.queryClient.prefetchQuery(consumptionReportQueryOptions(deps.window, deps)),
+      deps.invoices && context.queryClient.prefetchQuery(billingReportQueryOptions()),
+    ])
     // Same rule as the subscriptions page: SSR waits, client navigation does not.
     if (typeof window === 'undefined') await request
   },
@@ -74,6 +80,8 @@ const sourceOptions = [
 function ConsumptionPage() {
   const search = Route.useSearch()
   const reportQuery = useQuery(consumptionReportQueryOptions(search.window, search))
+  const billing = useQuery({ ...billingReportQueryOptions(), enabled: search.source === 'all' })
+  const billingError = search.source === 'all' && billing.isError
   const report = reportQuery.data
 
   usePublishFreshness({
@@ -81,7 +89,7 @@ function ConsumptionPage() {
     lastSuccessAt: report?.fetchedAt ? new Date(report.fetchedAt).getTime() : null,
     stale: reportQuery.isError,
     failed: reportQuery.isError,
-    partial: Boolean(report?.hermesError),
+    partial: Boolean(report?.hermesError) || billingError,
     loading: reportQuery.isPending && report === undefined,
     source: 'consommation',
   })
@@ -142,6 +150,15 @@ function ConsumptionPage() {
             )
           }
 
+          const summary = (
+            <SpendSummary
+              report={data}
+              source={search.source}
+              dates={calendarSelection(new Date(data.fetchedAt), search.window, search)}
+              billing={billing.data}
+              billingError={billingError}
+            />
+          )
           const hasData =
             data.people.some((person) => person.origin === 'bifrost') ||
             data.leo.length > 0 ||
@@ -152,6 +169,7 @@ function ConsumptionPage() {
           if (!hasData) {
             return (
               <div className="space-y-4">
+                {summary}
                 <EmptyState
                   title="Aucune consommation sur cette période"
                   description={`Aucun relevé pour « ${data.windowLabel} ». Essayez une autre période.`}
@@ -187,7 +205,7 @@ function ConsumptionPage() {
                   {data.hermesError}
                 </StatusBanner>
               )}
-              <SpendSummary report={data} source={search.source} />
+              {summary}
 
               {bifrostHasData ? (
                 <SpendHistoryPanel

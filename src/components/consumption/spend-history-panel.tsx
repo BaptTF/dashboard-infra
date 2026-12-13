@@ -4,7 +4,7 @@ import { EmptyState } from '~/components/empty-state'
 import { Panel } from '~/components/panel'
 import { TimeRangePicker } from '~/components/time-range-picker'
 import { formatParisDateTime, formatUtcDate, formatUtcDayTime } from '~/lib/dates'
-import { formatCurrency } from '~/lib/format'
+import { formatTokensExact } from '~/lib/format'
 import { groupSpendCurveByProvider } from '~/lib/spend'
 import type { SpendGranularity, SpendHistory } from '~/lib/types'
 import { spendSeries, type SpendGrouping, type BucketMode } from '~/lib/spend-view'
@@ -72,7 +72,7 @@ export function SpendHistoryPanel({
         {fine ? formatUtcDayTime(point.timestamp * 1000) : formatUtcDate(point.timestamp * 1000)}
       </span>,
       name,
-      formatCurrency(point.value),
+      formatTokensExact(point.value),
     ])
   const pointCount = lines.reduce((total, entry) => total + entry.points.length, 0)
   const curveTotal = lines.reduce(
@@ -93,7 +93,7 @@ export function SpendHistoryPanel({
     columns: [
       { label: fine ? 'Date/heure UTC' : 'Jour UTC' },
       { label: { key: 'Clé', provider: 'Fournisseur', model: 'Modèle' }[grouping] },
-      { label: 'Coût', align: 'right' },
+      { label: 'Tokens', align: 'right' },
     ],
     rows: tableRows,
     // The table contains every point; the footer repeats the exact raw sum so
@@ -103,12 +103,12 @@ export function SpendHistoryPanel({
         ? [
             'Total',
             `${lines.length} ${noun}${lines.length > 1 ? 's' : ''}`,
-            formatCurrency(curveTotal),
+            formatTokensExact(curveTotal),
           ]
         : undefined,
     note:
       lines.length > 0
-        ? 'Relevés à la précision d’origine, toutes séries comprises. Total exact ; lignes arrondies au centime.'
+        ? 'Tokens en entrée et en sortie, toutes séries comprises. Le cache lu n’est pas ajouté une seconde fois.'
         : undefined,
   }
   const unitLabel = mode === 'day' ? 'jour UTC' : granularityLabel(data.granularity)
@@ -121,7 +121,7 @@ export function SpendHistoryPanel({
       title={
         <span className="flex items-center gap-2">
           <ChartColumnStacked className="size-3.5" aria-hidden="true" />
-          Coût dans le temps
+          Tokens dans le temps
         </span>
       }
       description={`${scope ? `${scope} · ` : ''}${windowLabel} · par ${unitLabel}`}
@@ -176,9 +176,9 @@ export function SpendHistoryPanel({
         <div>
           <Chart
             series={chartSeries}
-            unit="currency"
-            ariaLabel={`Coût Bifrost ${scope ? `pour ${scope} ` : ''}par ${unitLabel}, barres empilées par ${noun}, pour ${windowLabel}`}
-            description={`Barres empilées des coûts Bifrost par ${unitLabel}, par ${noun}. La hauteur d'une colonne est le coût du créneau. ${detailLabel}. Totaux identiques à la somme des points.`}
+            unit="tokens"
+            ariaLabel={`Tokens Bifrost ${scope ? `pour ${scope} ` : ''}par ${unitLabel}, barres empilées par ${noun}, pour ${windowLabel}`}
+            description={`Tokens en entrée et en sortie par ${unitLabel}, regroupés par ${noun}. ${detailLabel}.`}
             height={300}
             rankedLegend={`Répartition par ${noun}`}
             xLabelMode={mode === 'fine' ? 'utc-time' : 'utc-day'}
@@ -205,8 +205,8 @@ export function SpendHistoryPanel({
             </summary>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span>
-                Coûts reconstruits depuis les compteurs Bifrost, backfill inclus ; totaux identiques
-                à la somme des points.
+                Tokens reconstruits depuis les compteurs Bifrost, backfill inclus ; totaux
+                identiques à la somme des points.
               </span>
               <span>
                 Première mesure UTC :{' '}
