@@ -1,6 +1,6 @@
 import { Link, useRouterState, useSearch } from '@tanstack/react-router'
 import { ChartNoAxesColumn, Layers, ReceiptText } from 'lucide-react'
-import { normalizeHistoryRange, normalizeQuotaWindow } from '~/lib/dates'
+import { normalizePeriod, normalizeQuotaWindow } from '~/lib/dates'
 import { FreshnessBadge } from './freshness'
 import { NavLink } from './nav-link'
 import { RefreshControl } from './refresh-control'
@@ -9,9 +9,14 @@ import { ThemeToggle } from './theme-toggle'
 export function AppHeader() {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const search = useSearch({ strict: false }) as Record<string, unknown>
+  const { range, ...dates } = normalizePeriod(
+    pathname === '/' ? search.history : search.window,
+    search,
+  )
   const quotaSearch = {
     window: normalizeQuotaWindow(typeof search.window === 'string' ? search.window : undefined),
-    history: normalizeHistoryRange(typeof search.history === 'string' ? search.history : undefined),
+    history: range,
+    ...dates,
   }
 
   return (
@@ -19,7 +24,7 @@ export function AppHeader() {
       <div className="shell flex flex-wrap items-center gap-x-2 lg:h-[68px] lg:flex-nowrap">
         <Link
           to="/"
-          search={pathname === '/' ? quotaSearch : { window: 'monthly', history: '1m' }}
+          search={quotaSearch}
           className="flex h-14 shrink-0 items-center gap-2 rounded-lg text-[17px] font-semibold tracking-[-0.04em] sm:gap-2.5 sm:text-lg"
         >
           <img src="/favicon.svg" width="34" height="34" alt="" className="size-7 sm:size-[34px]" />

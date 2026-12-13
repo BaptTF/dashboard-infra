@@ -1,8 +1,8 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { getBillingReport } from '~/functions/billing.functions'
-import { getConsumptionHistory, getConsumptionReport } from '~/functions/consumption.functions'
+import { getConsumptionReport } from '~/functions/consumption.functions'
 import { getQuotaHistory, getSubscriptionsOverview } from '~/functions/subscriptions.functions'
-import type { HistoryRange, QuotaWindow, SpendWindow } from './types'
+import type { CalendarDates, HistoryRange, QuotaWindow, SpendWindow } from './types'
 
 export const subscriptionOverviewQueryOptions = () =>
   queryOptions({
@@ -11,20 +11,27 @@ export const subscriptionOverviewQueryOptions = () =>
     staleTime: 30_000,
   })
 
-export const quotaHistoryQueryOptions = (window: QuotaWindow, range: HistoryRange) =>
+export const quotaHistoryQueryOptions = (
+  window: QuotaWindow,
+  range: HistoryRange,
+  { from, to }: CalendarDates = {},
+) =>
   queryOptions({
-    queryKey: ['subscriptions', 'history', window, range],
-    queryFn: () => getQuotaHistory({ data: { window, range } }),
+    queryKey: ['subscriptions', 'history', window, range, from, to],
+    queryFn: () => getQuotaHistory({ data: { window, range, from, to } }),
     staleTime: 60_000,
     // Changing a filter keeps the previous curve on screen while the next
     // request runs, instead of flashing an empty panel.
     placeholderData: keepPreviousData,
   })
 
-export const consumptionReportQueryOptions = (window: SpendWindow) =>
+export const consumptionReportQueryOptions = (
+  window: SpendWindow,
+  { from, to }: CalendarDates = {},
+) =>
   queryOptions({
-    queryKey: ['consumption', 'report', window],
-    queryFn: () => getConsumptionReport({ data: { window } }),
+    queryKey: ['consumption', 'report', window, from, to],
+    queryFn: () => getConsumptionReport({ data: { window, from, to } }),
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   })
@@ -34,12 +41,4 @@ export const billingReportQueryOptions = () =>
     queryKey: ['billing', 'report'],
     queryFn: () => getBillingReport(),
     staleTime: 30_000,
-  })
-
-export const consumptionHistoryQueryOptions = (window: SpendWindow) =>
-  queryOptions({
-    queryKey: ['consumption', 'history', window],
-    queryFn: () => getConsumptionHistory({ data: { window } }),
-    staleTime: 60_000,
-    placeholderData: keepPreviousData,
   })

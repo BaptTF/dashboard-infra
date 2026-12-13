@@ -27,7 +27,7 @@ test('the chart tooltip is styled, readable and absent at rest in light mode', a
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name.includes('mobile'), 'hover tooltip is a desktop interaction')
-  await gotoHydrated(page, '/consommation?window=1m&source=all')
+  await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=fine')
   await expect(page.locator('.chart-tooltip').first()).toBeHidden()
 
   const tooltip = await hoverChart(page)
@@ -60,7 +60,7 @@ test('the chart tooltip uses the dark theme surface instead of white', async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name.includes('mobile'), 'hover tooltip is a desktop interaction')
-  await gotoHydrated(page, '/consommation?window=1m&source=all')
+  await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=fine')
   await page.getByRole('button', { name: /Thème/ }).click()
   await page.getByRole('menuitemradio', { name: 'Sombre' }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
@@ -119,8 +119,14 @@ test('mobile tables keep tokens, cache and sessions reachable without horizontal
   await expect(hermesRow.getByText('Sessions', { exact: true })).toBeVisible()
 })
 
-test('cost chart uses UTC fine buckets on desktop and mobile', async ({ page }, testInfo) => {
-  await gotoHydrated(page, '/consommation?window=1m&source=all')
+test('cost chart uses UTC fine buckets on desktop and mobile', async ({ page }) => {
+  await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=day')
+  await expect(page.locator('[data-data-key="bifrost-1m-day"]')).toHaveAttribute(
+    'data-x-label-mode',
+    'utc-day',
+  )
+  await page.getByRole('button', { name: 'Heure', exact: true }).click()
+  await expect(page).toHaveURL(/bucket=fine/)
   const chart = page.locator('[data-data-key="bifrost-1m-hour"]')
   await chart.scrollIntoViewIfNeeded()
   await expect(chart).toHaveAttribute('data-x-label-mode', 'utc-time')
@@ -128,17 +134,12 @@ test('cost chart uses UTC fine buckets on desktop and mobile', async ({ page }, 
   await expect(chart).toHaveAttribute('data-chart', 'bar')
   // Many Bifrost keys cannot fit in the mobile canvas legend: the chart shows
   // a readable DOM legend instead of hiding the colour mapping.
-  await expect(chart).toHaveAttribute(
-    'data-legend-mode',
-    testInfo.project.name.includes('mobile') ? 'list' : 'scroll',
-  )
-  if (testInfo.project.name.includes('mobile')) {
-    await expect(page.getByRole('list', { name: 'Légende des séries' })).toBeVisible()
-  }
+  await expect(chart).toHaveAttribute('data-legend-mode', 'list')
+  await expect(page.getByRole('list', { name: 'Légende des séries' })).toBeVisible()
 })
 
 test('cost history shows fine UTC buckets in the tooltip and table', async ({ page }, testInfo) => {
-  await gotoHydrated(page, '/consommation?window=1m&source=all')
+  await gotoHydrated(page, '/consommation?window=1m&source=all&bucket=fine')
   const chart = page.locator('[data-data-key="bifrost-1m-hour"]')
   await chart.scrollIntoViewIfNeeded()
   await expect(chart).toHaveAttribute('data-x-label-mode', 'utc-time')
@@ -156,7 +157,7 @@ test('cost history shows fine UTC buckets in the tooltip and table', async ({ pa
   const firstRow = table.getByRole('row').nth(1)
   await expect(firstRow.locator('[title]').first()).toHaveAttribute(
     'title',
-    /\d{1,2}\s+\S+\s+2026,\s+\d{2}:\d{2}/,
+    /\d{1,2}\s+\S+\s+\d{4},?\s+\d{2}:\d{2}/,
   )
 
   if (!testInfo.project.name.includes('mobile')) {
@@ -165,7 +166,7 @@ test('cost history shows fine UTC buckets in the tooltip and table', async ({ pa
     await expect(tooltip).toBeVisible()
     const firstLine = (await tooltip.innerText()).split('\n')[0]?.trim() ?? ''
     // Fine UTC bucket: date and time, never the Paris offset.
-    expect(firstLine).toMatch(/^\d{1,2}\s+\S+\s+2026,\s+\d{2}:\d{2}$/)
+    expect(firstLine).toMatch(/^\d{1,2}\s+\S+\s+\d{4},?\s+\d{2}:\d{2}$/)
   }
 })
 

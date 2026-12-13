@@ -337,6 +337,29 @@ describe('spend history plan', () => {
     expect(all.queryFrom.getTime()).toBeLessThan(all.from.getTime())
   })
 
+  it('uses the chosen calendar interval, not the live counter, on a past day', () => {
+    const day = spendHistoryPlan('custom', now, { from: '2026-11-03', to: '2026-11-03' })
+    expect(day.to.toISOString()).toBe('2026-11-03T23:00:00.000Z')
+    const samples = reconstructBifrostCost(
+      [
+        {
+          labels: { virtual_key_name: 'example' },
+          points: [
+            { timestamp: day.from.getTime() / 1000 - 3600, value: 10 },
+            { timestamp: day.from.getTime() / 1000, value: 100 },
+            { timestamp: day.to.getTime() / 1000, value: 105 },
+            { timestamp: day.to.getTime() / 1000 + 1, value: 280 },
+          ],
+        },
+      ],
+      day,
+    )
+    expect(samples.samples[0]?.value).toBe(5)
+    expect(samples.series[0]?.points[0]?.timestamp).toBeLessThan(day.to.getTime() / 1000)
+    expect(buildSpendQueries('custom')).toEqual([])
+    expect(buildSpendQueries('7d')).toEqual([])
+  })
+
   it('labels a backfill evaluation with the consumed UTC day', () => {
     const evaluation = Date.UTC(2026, 10, 1, 0, 0) / 1000
     expect(spendHistoryPointTimestamp(evaluation) * 1000).toBe(Date.UTC(2026, 9, 31, 23, 57))

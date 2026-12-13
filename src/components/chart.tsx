@@ -67,6 +67,110 @@ const fallbackPalette = [
 ]
 const EMPTY_HIDDEN: string[] = []
 
+function RankedLegend({
+  series,
+  title,
+  hidden,
+  toggle,
+  reset,
+  height,
+}: {
+  series: ChartSeries[]
+  title: string
+  hidden: string[]
+  toggle: (name: string) => void
+  reset: () => void
+  height: number
+}) {
+  const entries = series.map(({ name, points }, index) => ({
+    name,
+    amount: points.reduce((sum, p) => sum + (p.y ?? 0), 0),
+    color: `var(--chart-${(index % fallbackPalette.length) + 1})`,
+  }))
+  const total = entries.reduce((sum, { amount }) => sum + amount, 0)
+  const visible = entries.filter(({ name }) => !hidden.includes(name))
+  const subtotal = visible.reduce((sum, { amount }) => sum + amount, 0)
+  return (
+    <div className="min-w-0 border-t pt-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+      <div className="mb-2 flex h-7 items-center justify-between gap-1">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {visible.length === entries.length ? (
+          <span className="text-muted-foreground text-xs">Part du coût</span>
+        ) : (
+          <button
+            className="text-primary text-xs font-medium hover:underline"
+            type="button"
+            onClick={reset}
+          >
+            Tout afficher
+          </button>
+        )}
+      </div>
+      <div className="mb-2 flex h-2 gap-0.5 overflow-hidden rounded-sm" aria-hidden="true">
+        {entries.map(({ name, amount, color }) => (
+          <span
+            key={name}
+            style={{
+              backgroundColor: color,
+              flexGrow: amount,
+              opacity: hidden.includes(name) ? 0.18 : 1,
+            }}
+          />
+        ))}
+      </div>
+      <ul
+        style={{ maxHeight: height - 78 }}
+        className="scroll-shadow overflow-y-auto"
+        aria-label="Légende des séries"
+      >
+        {entries.map(({ name, amount, color }) => {
+          const shown = !hidden.includes(name)
+          return (
+            <li key={name}>
+              <button
+                type="button"
+                aria-pressed={shown}
+                title={name}
+                onClick={() => toggle(name)}
+                className="tnum hover:bg-muted aria-[pressed=false]:text-muted-foreground flex min-h-9 w-full items-center gap-2 rounded-md px-1 text-[13px] focus-visible:-outline-offset-2"
+              >
+                <span className="sr-only">{shown ? 'Masquer' : 'Afficher'} </span>
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 shrink-0 rounded-[3px] border border-transparent"
+                  style={{ backgroundColor: shown ? color : undefined, borderColor: color }}
+                />
+                <span
+                  className={`min-w-0 flex-1 truncate text-left font-medium ${shown ? '' : 'line-through'}`}
+                >
+                  {name}
+                </span>
+                <span className="font-semibold">{formatCurrency(amount)}</span>
+                <span className="text-muted-foreground w-14 shrink-0 text-right text-xs">
+                  {formatPercent(amount / total)}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <div
+        aria-live="polite"
+        className="tnum text-muted-foreground mt-1 flex justify-between border-t pt-2 text-xs"
+      >
+        <span>
+          {visible.length === entries.length
+            ? `Total courbe : ${formatCurrency(total)}`
+            : `Visible : ${formatCurrency(subtotal)} sur ${formatCurrency(total)}`}
+        </span>
+        <span>
+          {visible.length}/{entries.length} séries
+        </span>
+      </div>
+    </div>
+  )
+}
+
 function readColors() {
   if (typeof window === 'undefined') {
     return {
@@ -146,9 +250,10 @@ function renderStackedBar(
   const width = Math.max(Math.abs((bottomRight[0] ?? 0) - (topLeft[0] ?? 0)), 1)
   const height = Math.abs((bottomRight[1] ?? 0) - (topLeft[1] ?? 0))
   const bounds = params.coordSys
-  const left = Math.max(x0, bounds.x)
+  const gap = width < 6 ? 0 : Math.min(width * 0.12, 10)
+  const left = Math.max(x0 + gap, bounds.x)
   const top = Math.max(y0, bounds.y)
-  const right = Math.min(x0 + width, bounds.x + bounds.width)
+  const right = Math.min(x0 + width - gap, bounds.x + bounds.width)
   const bottom = Math.min(y0 + height, bounds.y + bounds.height)
   if (right <= left || bottom <= top) return undefined
   const fill = api.visual('color')
@@ -179,6 +284,7 @@ export function Chart({
   emptyTitle = 'Aucun point à tracer',
   emptyDescription,
   listLegend = false,
+  rankedLegend,
   sampling = 'lttb',
   variant = 'line',
 }: {
@@ -201,6 +307,7 @@ export function Chart({
   emptyDescription?: ReactNode
   /** Render a DOM legend below the chart when the canvas legend would hide on mobile. */
   listLegend?: boolean
+  rankedLegend?: string
   /** ECharts sampling mode. minmax preserves short quota cycle peaks. */
   sampling?: 'lttb' | 'minmax'
   /** Cost history is stacked bars. Quota levels stay lines. */
@@ -234,15 +341,19 @@ export function Chart({
   // Small legends stay readable on mobile as a wrapped DOM-free ECharts legend;
   // only large histories fall back to the accessible table.
   const legendVisible =
-    series.length > 1 && (!listLegend || variant === 'bar') && (!narrow || series.length <= 4)
+    !rankedLegend &&
+    series.length > 1 &&
+    (!listLegend || variant === 'bar') &&
+    (!narrow || series.length <= 4)
   // Five or more series do not fit in the canvas legend on a phone. The cost
   // chart opts into a readable DOM legend instead of hiding the colours.
-  const legendAsList = listLegend && series.length > 1 && (variant === 'line' || series.length > 4)
+  const legendAsList =
+    !rankedLegend && listLegend && series.length > 1 && (variant === 'line' || series.length > 4)
   const legendMode = legendVisible
     ? narrow
       ? 'plain'
       : 'scroll'
-    : legendAsList
+    : legendAsList || rankedLegend
       ? 'list'
       : 'hidden'
 
@@ -710,20 +821,38 @@ export function Chart({
         </p>
       ) : null}
       <div
-        ref={container}
-        className="w-full"
-        style={{ height }}
-        role="img"
-        aria-label={ariaLabel}
-        aria-describedby={description ? descriptionId : undefined}
-        data-data-key={dataKey}
-        data-series-count={series.length}
-        data-legend-mode={legendMode}
-        data-x-label-mode={xLabelMode}
-        data-stacked={variant === 'bar' || stacked ? 'true' : 'false'}
-        data-chart={variant}
-        data-hidden-series={hiddenKey}
-      />
+        className={
+          rankedLegend
+            ? 'grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(310px,31%)] lg:gap-6'
+            : undefined
+        }
+      >
+        <div
+          ref={container}
+          className="w-full min-w-0"
+          style={{ height }}
+          role="img"
+          aria-label={ariaLabel}
+          aria-describedby={description ? descriptionId : undefined}
+          data-data-key={dataKey}
+          data-series-count={series.length}
+          data-legend-mode={legendMode}
+          data-x-label-mode={xLabelMode}
+          data-stacked={variant === 'bar' || stacked ? 'true' : 'false'}
+          data-chart={variant}
+          data-hidden-series={hiddenKey}
+        />
+        {rankedLegend && (
+          <RankedLegend
+            series={series}
+            title={rankedLegend}
+            hidden={hiddenSeries}
+            toggle={toggleSeries}
+            reset={() => setLegendState({ key: dataKey, hidden: [] })}
+            height={height}
+          />
+        )}
+      </div>
       {legendAsList ? (
         <ul
           className={`mt-3 flex flex-wrap gap-x-4 text-xs ${variant === 'bar' ? 'md:hidden' : ''}`}
@@ -750,7 +879,11 @@ export function Chart({
                     }}
                     aria-hidden="true"
                   />
-                  <span className={hidden ? 'text-muted-foreground line-through' : undefined}>
+                  <span
+                    className={
+                      hidden ? 'text-muted-foreground wrap-anywhere line-through' : 'wrap-anywhere'
+                    }
+                  >
                     {entry.name}
                   </span>
                 </button>

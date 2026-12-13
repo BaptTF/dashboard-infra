@@ -3,19 +3,34 @@ import type {
   LeoProvider,
   LeoUser,
   LeoTotals,
+  MetricPoint,
   ModelSpend,
   PersonSpend,
   ProviderSpend,
   SpendOrigin,
 } from './types'
+import { addTotals, emptyTotals } from './spend'
 
 export type SpendSource = 'all' | 'bifrost' | 'leo' | 'lea'
 
 /** `key` keeps clé/personne → fournisseur → modèle. `provider` flips the first level. */
-export type SpendGrouping = 'key' | 'provider'
+export type SpendGrouping = 'key' | 'provider' | 'model'
 
 export function normalizeSpendGrouping(value: unknown): SpendGrouping {
-  return value === 'provider' ? 'provider' : 'key'
+  return value === 'provider' || value === 'model' ? value : 'key'
+}
+
+export type BucketMode = 'fine' | 'day'
+
+export function spendSeries(lines: { name: string; points: MetricPoint[] }[], mode: BucketMode) {
+  return lines.map(({ name, points }) => {
+    const buckets = new Map<number, number>()
+    for (const { timestamp, value } of points) {
+      const x = (mode === 'day' ? Math.floor(timestamp / 86400) * 86400 : timestamp) * 1000
+      buckets.set(x, (buckets.get(x) ?? 0) + value)
+    }
+    return { name, points: [...buckets].map(([x, y]) => ({ x, y })) }
+  })
 }
 
 /** The Bifrost key behind a person filter, when there is one. */
@@ -101,11 +116,56 @@ function modelToRow(person: string, provider: string, model: ModelSpend): SpendV
 }
 
 export function buildSpendRows(people: PersonSpend[], origin?: SpendOrigin): SpendViewRow[] {
-  return people.filter((person) => origin == null || person.origin === origin).map(personToRow)
+  return assignRanks(
+    people.filter((person) => origin == null || person.origin === origin).map(personToRow),
+    (row) => row.cost,
+  )
 }
 
 function bySpendCost(a: SpendViewRow, b: SpendViewRow): number {
   return b.cost - a.cost || a.label.localeCompare(b.label, 'fr')
+}
+
+export function groupSpendByModel(rows: SpendViewRow[]) {
+  const models = new Map<string, SpendViewRow>()
+  const providers = new Map<string, SpendViewRow>()
+  for (const person of rows) {
+    for (const provider of person.children) {
+      for (const model of provider.children) {
+        const id = JSON.stringify([model.label])
+        let head = models.get(id)
+        if (!head) {
+          head = { ...model, id, ...emptyTotals(), provider: '', children: [] }
+          models.set(id, head)
+        }
+        const key = JSON.stringify([model.label, provider.label])
+        let branch = providers.get(key)
+        if (!branch) {
+          branch = { ...provider, id: key, ...emptyTotals(), children: [] }
+          providers.set(key, branch)
+          head.children.push(branch)
+        }
+        const leaf: SpendViewRow = { ...model, kind: 'person', label: person.label }
+        branch.children.push(leaf)
+        Object.assign(branch, addTotals(branch, leaf))
+        Object.assign(head, addTotals(head, leaf))
+      }
+    }
+  }
+  for (const row of [...models.values(), ...providers.values()]) row.children.sort(bySpendCost)
+  return assignRanks([...models.values()].sort(bySpendCost), (row) => row.cost)
+}
+
+export function filterSpendRows(rows: SpendViewRow[], text: string): SpendViewRow[] {
+  const term = text.trim().toLowerCase()
+  if (!term) return rows
+  function filter(row: SpendViewRow): SpendViewRow[] {
+    if (row.label.toLowerCase().includes(term)) return [{ ...row }]
+    const children = row.children.flatMap(filter)
+    if (!children.length) return []
+    return [{ ...row, children, ...children.reduce(addTotals, emptyTotals()) }]
+  }
+  return assignRanks(rows.flatMap(filter).sort(bySpendCost), (row) => row.cost)
 }
 
 /**

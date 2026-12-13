@@ -1,4 +1,4 @@
-import { normalizeSpendWindow } from './dates'
+import { normalizePeriod } from './dates'
 import {
   BIFROST_TOKEN_METRICS,
   buildSpendCounterQuery,
@@ -9,7 +9,7 @@ import {
   spendHistoryPlan,
 } from './spend'
 import type { PrometheusConfig, PrometheusClient } from './prometheus.server'
-import type { MetricSample, MetricSeries, SpendHistory, SpendReport, SpendWindow } from './types'
+import type { CalendarDates, MetricSeries, SpendDashboard, SpendHistory } from './types'
 
 const BASELINE_STEP_SECONDS = 86_400
 
@@ -29,7 +29,13 @@ export async function fetchBifrostCounterRows(
   metric: string,
 ): Promise<MetricSeries[]> {
   const query = buildSpendCounterQuery(metric)
-  const [baseline, period, live] = await Promise.all([
+  const start = Math.floor(plan.from.getTime() / 1000)
+  const end = Math.floor(plan.to.getTime() / 1000)
+  const boundary = (time: number) =>
+    time % plan.queryStepSeconds === 0
+      ? []
+      : client.queryRange(query, time, time, plan.queryStepSeconds)
+  const [baseline, period, first, last] = await Promise.all([
     client.queryRange(
       query,
       Math.floor(plan.baselineFrom.getTime() / 1000),
@@ -39,10 +45,11 @@ export async function fetchBifrostCounterRows(
     client.queryRange(
       query,
       Math.floor(plan.queryFrom.getTime() / 1000),
-      Math.floor(plan.to.getTime() / 1000),
+      end,
       plan.queryStepSeconds,
     ),
-    client.query(query),
+    boundary(start),
+    boundary(end),
   ])
 
   const merged = new Map<string, MetricSeries>()
@@ -74,10 +81,8 @@ export async function fetchBifrostCounterRows(
   // appears mid-bucket (a new provider, a gateway restart) stays invisible
   // until the next boundary. Add the current instant value so live counters
   // show up immediately.
-  const nowSeconds = Math.floor(plan.to.getTime() / 1000)
-  for (const sample of live) {
-    add({ labels: sample.labels, points: [] }, [{ timestamp: nowSeconds, value: sample.value }])
-  }
+  for (const row of first) add(row, row.points)
+  for (const row of last) add(row, row.points)
 
   return [...merged.values()].map((row) => {
     const byTimestamp = new Map<number, number>()
@@ -103,16 +108,33 @@ export async function fetchSpendReport(
   config: PrometheusConfig,
   rawWindow: string | undefined,
   now = new Date(),
-): Promise<SpendReport> {
-  const id = normalizeSpendWindow(rawWindow)
-  if (!client || !config.configured) {
-    return makeErrorReport(now, id, 'PROMETHEUS_URL non configuré', {
-      configured: false,
-      mockMode: config.mockMode,
-    })
+  dates: CalendarDates = {},
+): Promise<SpendDashboard> {
+  const { range: id } = normalizePeriod(rawWindow, dates, now)
+  const plan = spendHistoryPlan(id, now, dates)
+  const history: SpendHistory = {
+    configured: config.configured,
+    mockMode: config.mockMode,
+    from: plan.from.toISOString(),
+    to: plan.to.toISOString(),
+    stepSeconds: plan.stepSeconds,
+    granularity: plan.granularity,
+    window: id,
+    series: [],
+    providerSlices: [],
+    firstSampleAt: null,
   }
-
-  const plan = spendHistoryPlan(id, now)
+  const fail = (error: string) => ({
+    ...makeErrorReport(
+      now,
+      id,
+      error,
+      { configured: Boolean(client && config.configured), mockMode: config.mockMode },
+      dates,
+    ),
+    history: { ...history, error },
+  })
+  if (!client || !config.configured) return fail('PROMETHEUS_URL non configuré')
   try {
     const [costRows, inputRows, outputRows, cacheRows, settled] = await Promise.all([
       fetchBifrostCostRows(client, plan),
@@ -121,21 +143,13 @@ export async function fetchSpendReport(
       fetchBifrostCounterRows(client, plan, BIFROST_TOKEN_METRICS[2]),
       Promise.allSettled(buildSpendQueries(id).map((query) => client.query(query))),
     ])
-    for (const result of settled) {
-      if (result.status === 'rejected') {
-        return makeErrorReport(now, id, message(result.reason), {
-          configured: true,
-          mockMode: config.mockMode,
-        })
-      }
-    }
-
-    const samples = settled.map((result) =>
-      result.status === 'fulfilled' ? result.value : ([] as MetricSample[]),
-    )
+    const incomplete = settled.some((result) => result.status === 'rejected')
+    const samples = incomplete
+      ? []
+      : settled.map((result) => (result.status === 'fulfilled' ? result.value : []))
     const [leoCost, leoTokens, leoSessions, leaCost, leaTokens, leaSessions] = samples
     const cost = reconstructBifrostCost(costRows, plan)
-    return makeReport(
+    const report = makeReport(
       now,
       id,
       {
@@ -151,54 +165,23 @@ export async function fetchSpendReport(
         leaSessions: leaSessions ?? [],
       },
       { mockMode: config.mockMode },
+      dates,
     )
-  } catch (error) {
-    return makeErrorReport(now, id, message(error), {
-      configured: true,
-      mockMode: config.mockMode,
-    })
-  }
-}
-
-export async function fetchSpendHistory(
-  client: PrometheusClient | null,
-  config: PrometheusConfig,
-  rawWindow: string | undefined,
-  now = new Date(),
-): Promise<SpendHistory> {
-  const id: SpendWindow = normalizeSpendWindow(rawWindow)
-  const plan = spendHistoryPlan(id, now)
-  const base: SpendHistory = {
-    configured: config.configured,
-    mockMode: config.mockMode,
-    from: plan.from.toISOString(),
-    to: now.toISOString(),
-    stepSeconds: plan.stepSeconds,
-    granularity: plan.granularity,
-    window: id,
-    series: [],
-    providerSlices: [],
-    firstSampleAt: null,
-  }
-  if (!client || !config.configured) return base
-  if (plan.queryFrom.getTime() > now.getTime()) return base
-
-  try {
-    const rows = await fetchBifrostCostRows(client, plan)
-    const { series, providerSlices } = reconstructBifrostCost(rows, plan)
-    let first = Number.POSITIVE_INFINITY
-    for (const entry of series) {
-      for (const point of entry.points) {
-        if (point.timestamp < first) first = point.timestamp
-      }
-    }
+    const { series, providerSlices } = cost
+    const first = Math.min(...series.map(({ points }) => points[0]?.timestamp ?? Infinity))
     return {
-      ...base,
-      series,
-      providerSlices,
-      firstSampleAt: Number.isFinite(first) ? new Date(first * 1000).toISOString() : null,
+      ...report,
+      hermesError: incomplete
+        ? 'Détail Hermes indisponible. Les compteurs Bifrost restent à jour.'
+        : undefined,
+      history: {
+        ...history,
+        series,
+        providerSlices,
+        firstSampleAt: Number.isFinite(first) ? new Date(first * 1000).toISOString() : null,
+      },
     }
   } catch (error) {
-    return { ...base, error: message(error) }
+    return fail(message(error))
   }
 }

@@ -1,4 +1,5 @@
-import { Database, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, Database, Search, Users } from 'lucide-react'
+import { useState } from 'react'
 import { DataTable, type DataTableColumn } from '~/components/data-table'
 import { EmptyState } from '~/components/empty-state'
 import { Panel } from '~/components/panel'
@@ -13,7 +14,9 @@ import {
 import {
   buildHermesRows,
   buildSpendRows,
+  filterSpendRows,
   groupHermesByProvider,
+  groupSpendByModel,
   groupSpendByProvider,
   type HermesViewRow,
   type SpendGrouping,
@@ -69,10 +72,26 @@ function spendColumns(grouping: SpendGrouping): DataTableColumn<SpendViewRow>[] 
   return [
     {
       key: 'name',
-      header: grouping === 'provider' ? 'Fournisseur · clé · modèle' : 'Clé · fournisseur · modèle',
+      header:
+        grouping === 'model'
+          ? 'Modèle · fournisseur · clé'
+          : grouping === 'provider'
+            ? 'Fournisseur · clé · modèle'
+            : 'Clé · fournisseur · modèle',
       cell: (row, depth) => (
         <div>
-          <RowLabel label={row.label} depth={depth} rank={row.rank} share={row.shareOfCost} />
+          <RowLabel label={row.label} depth={depth} />
+          {depth === 0 && row.shareOfCost != null && (
+            <div className="text-muted-foreground tnum mt-1 flex items-center gap-2 text-[11px] md:hidden">
+              <div className="bg-track h-1 w-16 rounded-full">
+                <div
+                  className="bg-primary h-full rounded-full"
+                  style={{ width: `${100 * row.shareOfCost}%` }}
+                />
+              </div>
+              {formatPercent(row.shareOfCost)}
+            </div>
+          )}
           {row.kind === 'model' &&
           row.cost > 0 &&
           row.tokensIn + row.tokensOut + row.cacheRead === 0 ? (
@@ -109,6 +128,25 @@ function spendColumns(grouping: SpendGrouping): DataTableColumn<SpendViewRow>[] 
       header: 'Coût',
       align: 'right',
       cell: (row) => <span className="tnum text-sm font-medium">{formatCurrency(row.cost)}</span>,
+    },
+    {
+      key: 'part',
+      header: 'Part du coût',
+      align: 'right',
+      className: secondary,
+      headerClassName: secondary,
+      cell: (row, depth) =>
+        depth === 0 && row.shareOfCost != null ? (
+          <div className="tnum text-muted-foreground flex items-center justify-end gap-2 text-xs">
+            <div className="bg-track hidden h-1.5 w-20 rounded-full lg:block">
+              <div
+                className="bg-primary h-full rounded-full"
+                style={{ width: `${100 * row.shareOfCost}%` }}
+              />
+            </div>
+            <span className="w-14">{formatPercent(row.shareOfCost)}</span>
+          </div>
+        ) : null,
     },
     {
       key: 'in',
@@ -312,6 +350,8 @@ function hermesColumns(grouping: SpendGrouping): DataTableColumn<HermesViewRow>[
   ]
 }
 
+const sortOptions = { cost: 'Coût', tokensIn: 'Entrée', cacheRead: 'Cache lu', tokensOut: 'Sortie' }
+
 export function BifrostTable({
   report,
   onlyKeys,
@@ -321,53 +361,131 @@ export function BifrostTable({
   onlyKeys?: string[]
   grouping: SpendGrouping
 }) {
-  const byKey = buildSpendRows(report.people, 'bifrost').filter(
-    (row) => !onlyKeys || onlyKeys.includes(row.label),
+  const [query, setQuery] = useState('')
+  const [order, setOrder] = useState<keyof typeof sortOptions>('cost')
+  const [ascending, setAscending] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const byKey = buildSpendRows(
+    report.people.filter((row) => !onlyKeys || onlyKeys.includes(row.virtualKey)),
+    'bifrost',
   )
-  const rows = grouping === 'provider' ? groupSpendByProvider(byKey) : byKey
-  const scope = onlyKeys?.length === 1 ? `Clé ${onlyKeys[0]}.` : 'Clés Hermes incluses.'
-  const grouped =
-    grouping === 'provider'
-      ? 'Regroupé par fournisseur, par coût décroissant.'
-      : 'Dépliez une clé pour voir ses fournisseurs et ses modèles.'
+  const tree =
+    grouping === 'model'
+      ? groupSpendByModel(byKey)
+      : grouping === 'provider'
+        ? groupSpendByProvider(byKey)
+        : byKey
+  const filtering = !!query.trim()
+  const rows = filterSpendRows(tree, query)
+  const sortRows = (list: SpendViewRow[]): SpendViewRow[] =>
+    list
+      .map((row) => ({ ...row, children: sortRows(row.children) }))
+      .sort(
+        (a, b) =>
+          (ascending ? 1 : -1) * (a[order] - b[order]) || a.label.localeCompare(b.label, 'fr'),
+      )
+  const heading = {
+    key: 'Clés Bifrost',
+    provider: 'Fournisseurs Bifrost',
+    model: 'Modèles Bifrost',
+  }[grouping]
+  const direction = ascending ? 'croissant' : 'décroissant'
+  const sorted = sortRows(rows)
+  const limit = 10
+  const shorten = !filtering && sorted.length > limit
 
   return (
     <Panel
       title={
         <span className="flex items-center gap-2">
           <Database className="size-3.5" aria-hidden="true" />
-          {grouping === 'provider' ? 'Fournisseurs Bifrost' : 'Clés Bifrost'}
+          {heading}
+          <span className="text-muted-foreground bg-muted tnum rounded-md px-2 py-0.5 text-xs font-medium">
+            {rows.length}
+          </span>
         </span>
       }
-      description={`${grouped} ${scope}`}
+      description={
+        filtering ? 'Les totaux du tableau portent sur les résultats de recherche.' : undefined
+      }
+      contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
+      className="overflow-hidden"
+      actions={
+        <div className="flex w-full flex-wrap items-center gap-2">
+          <label className="bg-surface-raised focus-within:ring-ring flex h-9 min-w-32 flex-1 items-center gap-2 rounded-md border px-2.5 focus-within:ring-2 sm:min-w-60">
+            <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Clé, fournisseur, modèle…"
+              aria-label="Rechercher dans le détail Bifrost"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="placeholder:text-muted-foreground w-full min-w-0 bg-transparent text-[13px] outline-none focus-visible:outline-none"
+            />
+          </label>
+          <div className="flex items-center rounded-md border text-[13px]">
+            <select
+              aria-label="Trier le détail Bifrost par"
+              className="bg-card h-[34px] rounded-l-md pl-2"
+              value={order}
+              onChange={(e) => setOrder(e.target.value as keyof typeof sortOptions)}
+            >
+              {Object.entries(sortOptions).map(([key, text]) => (
+                <option key={key} value={key}>
+                  {text}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="hover:bg-muted grid size-[34px] place-items-center rounded-r-md"
+              aria-label={`Ordre ${direction}, inverser le tri`}
+              onClick={() => setAscending(!ascending)}
+            >
+              {ascending ? <ArrowUp className="size-4" /> : <ArrowDown className="size-4" />}
+            </button>
+          </div>
+        </div>
+      }
     >
       {rows.length === 0 ? (
         <EmptyState
-          title="Aucune clé Bifrost"
-          description="Aucun compteur Bifrost ne porte de consommation sur cette fenêtre."
+          title={filtering ? 'Aucun résultat' : 'Aucune clé Bifrost'}
+          description={
+            filtering
+              ? 'Essayez une autre clé, un fournisseur ou un modèle.'
+              : 'Aucun compteur Bifrost ne porte de consommation sur cette fenêtre.'
+          }
           icon={Database}
           className="py-6"
         />
       ) : (
         <DataTable
-          caption={
-            grouping === 'provider'
-              ? 'Consommation Bifrost par fournisseur, dépliable jusqu’aux modèles.'
-              : 'Consommation Bifrost par clé, dépliable jusqu’aux modèles.'
-          }
+          caption={`Consommation Bifrost par ${{ key: 'clé', provider: 'fournisseur', model: 'modèle' }[grouping]}, tri : ${sortOptions[order]}, ordre ${direction}.`}
           columns={spendColumns(grouping)}
-          rows={rows}
+          rows={shorten && !showAll ? sorted.slice(0, limit) : sorted}
+          expandMatches={filtering}
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.label}
           getSubRows={(row) => row.children}
-          footer={spendFooter(rows)}
+          footer={spendFooter(rows, filtering, shorten && !showAll)}
         />
+      )}
+      {shorten && (
+        <button
+          type="button"
+          className="text-primary hover:bg-accent w-full border-t py-3 text-[13px] font-medium"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? 'Réduire la liste' : `Afficher les ${sorted.length} lignes`}
+        </button>
       )}
     </Panel>
   )
 }
 
-function spendFooter(rows: SpendViewRow[]) {
+function spendFooter(rows: SpendViewRow[], filtering: boolean, shortened: boolean) {
   const total = rows.reduce(
     (sum, row) => ({
       cost: sum.cost + row.cost,
@@ -378,8 +496,9 @@ function spendFooter(rows: SpendViewRow[]) {
     { cost: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0 },
   )
   return [
-    'Total',
+    filtering ? 'Total filtré' : shortened ? `Total · ${rows.length} lignes` : 'Total',
     formatCurrency(total.cost),
+    total.cost > 0 ? formatPercent(1) : '—',
     formatTokens(total.tokensIn),
     formatTokens(total.cacheRead),
     formatTokens(total.tokensOut),
@@ -418,6 +537,8 @@ export function HermesTable({
         </span>
       }
       description={`${description} Le total compte chaque session une seule fois.`}
+      contentClassName="px-0 pb-0 sm:px-0 sm:pb-0 lg:px-0"
+      className="overflow-hidden"
     >
       {rows.length === 0 ? (
         <EmptyState

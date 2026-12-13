@@ -1,17 +1,16 @@
-import type { UseQueryResult } from '@tanstack/react-query'
-import { ChartColumnStacked, RotateCcw } from 'lucide-react'
+import { ChartColumnStacked } from 'lucide-react'
 import { Chart, type ChartTable } from '~/components/chart'
 import { EmptyState } from '~/components/empty-state'
 import { Panel } from '~/components/panel'
-import { StatusBanner } from '~/components/status-banner'
-import { Button } from '~/components/ui/button'
+import { TimeRangePicker } from '~/components/time-range-picker'
 import { formatParisDateTime, formatUtcDate, formatUtcDayTime } from '~/lib/dates'
 import { formatCurrency } from '~/lib/format'
 import { groupSpendCurveByProvider } from '~/lib/spend'
 import type { SpendGranularity, SpendHistory } from '~/lib/types'
-import type { SpendGrouping } from '~/lib/spend-view'
+import { spendSeries, type SpendGrouping, type BucketMode } from '~/lib/spend-view'
 
 function granularityLabel(granularity: SpendGranularity): string {
+  if (granularity === '15min') return '15 min UTC'
   return granularity === 'hour'
     ? 'heure UTC'
     : granularity === '6h'
@@ -28,38 +27,37 @@ function granularityDetail(granularity: SpendGranularity): string {
 }
 
 export function SpendHistoryPanel({
-  query,
+  data,
+  bucket,
   windowLabel,
   onlyKeys,
   filterLabel,
   grouping,
 }: {
-  query: UseQueryResult<SpendHistory>
+  data: SpendHistory
+  bucket?: BucketMode
   windowLabel: string
   onlyKeys?: string[]
   filterLabel?: string
   grouping: SpendGrouping
 }) {
-  const data = query.data
-  const byProvider = grouping === 'provider'
-  const keySeries = data
-    ? onlyKeys
-      ? data.series.filter((entry) => onlyKeys.includes(entry.virtualKey))
-      : data.series
-    : []
-  const lines = byProvider
-    ? groupSpendCurveByProvider(data?.providerSlices ?? [], onlyKeys).map((entry) => ({
-        name: entry.label,
-        points: entry.points,
-      }))
-    : keySeries.map((entry) => ({ name: entry.virtualKey, points: entry.points }))
-  const noun = byProvider ? 'fournisseur' : 'clé'
-  const chartSeries = lines.map((entry) => ({
-    name: entry.name,
-    points: entry.points.map((point) => ({ x: point.timestamp * 1000, y: point.value })),
-  }))
-  const fine =
-    data?.granularity === 'hour' || data?.granularity === '6h' || data?.granularity === '12h'
+  const keySeries = onlyKeys
+    ? data.series.filter((entry) => onlyKeys.includes(entry.virtualKey))
+    : data.series
+  const lines =
+    grouping !== 'key'
+      ? groupSpendCurveByProvider(data.providerSlices, onlyKeys, grouping).map((entry) => ({
+          name: entry.label,
+          points: entry.points,
+        }))
+      : keySeries.map((entry) => ({ name: entry.virtualKey, points: entry.points }))
+  const noun = { key: 'clé', provider: 'fournisseur', model: 'modèle' }[grouping]
+  const canZoom = data.granularity !== 'day'
+  const mode = !canZoom
+    ? 'day'
+    : (bucket ?? (Date.parse(data.to) - Date.parse(data.from) > 3 * 86400000 ? 'day' : 'fine'))
+  const chartSeries = spendSeries(lines, mode)
+  const fine = canZoom
   const tableRows = lines
     .flatMap((entry) => entry.points.map((point) => ({ name: entry.name, point })))
     .sort((a, b) => b.point.timestamp - a.point.timestamp)
@@ -94,7 +92,7 @@ export function SpendHistoryPanel({
   const table: ChartTable = {
     columns: [
       { label: fine ? 'Date/heure UTC' : 'Jour UTC' },
-      { label: byProvider ? 'Fournisseur' : 'Clé' },
+      { label: { key: 'Clé', provider: 'Fournisseur', model: 'Modèle' }[grouping] },
       { label: 'Coût', align: 'right' },
     ],
     rows: tableRows,
@@ -108,63 +106,63 @@ export function SpendHistoryPanel({
             formatCurrency(curveTotal),
           ]
         : undefined,
-    note: lines.length > 0 ? 'Total exact ; les lignes sont arrondies au centime.' : undefined,
+    note:
+      lines.length > 0
+        ? 'Relevés à la précision d’origine, toutes séries comprises. Total exact ; lignes arrondies au centime.'
+        : undefined,
   }
-  const unitLabel = data ? granularityLabel(data.granularity) : 'jour UTC'
-  const detailLabel = data ? granularityDetail(data.granularity) : 'jour UTC'
+  const unitLabel = mode === 'day' ? 'jour UTC' : granularityLabel(data.granularity)
+  const detailLabel = granularityDetail(mode === 'day' ? 'day' : data.granularity)
   const scope = filterLabel ?? (onlyKeys?.length ? onlyKeys.join(', ') : null)
-  const chartStepSeconds = data?.stepSeconds
+  const chartStepSeconds = mode === 'day' ? 86400 : data.stepSeconds
 
   return (
     <Panel
       title={
         <span className="flex items-center gap-2">
           <ChartColumnStacked className="size-3.5" aria-hidden="true" />
-          Courbe de coût Bifrost (UTC)
+          Coût dans le temps
         </span>
       }
-      description={`Barres empilées par ${noun} Bifrost · ${scope ? `${scope} · ` : ''}${unitLabel} · ${windowLabel}`}
+      description={`${scope ? `${scope} · ` : ''}${windowLabel} · par ${unitLabel}`}
+      contentClassName="pb-2 sm:pb-2"
       actions={
-        lines.length > 0 ? (
-          <span className="text-muted-foreground tnum text-xs font-medium">
-            Total courbe : {formatCurrency(curveTotal)} · {lines.length} {noun}
-            {lines.length > 1 ? 's' : ''}
-          </span>
-        ) : null
+        <>
+          {canZoom && (
+            <TimeRangePicker
+              param="bucket"
+              value={mode}
+              label="Précision du graphique"
+              size="sm"
+              history="replace"
+              options={[
+                {
+                  value: 'fine',
+                  label: granularityLabel(data.granularity)
+                    .replace(' UTC', '')
+                    .replace('heure', 'Heure'),
+                },
+                { value: 'day', label: 'Jour' },
+              ]}
+            />
+          )}
+          <span className="bg-border hidden h-5 w-px sm:mx-1 sm:block" aria-hidden="true" />
+          <TimeRangePicker
+            param="group"
+            value={grouping}
+            label="Regroupement de la courbe et des tableaux"
+            size="sm"
+            history="replace"
+            options={[
+              { value: 'key', label: 'Par clé' },
+              { value: 'provider', label: 'Par fournisseur' },
+              { value: 'model', label: 'Par modèle' },
+            ]}
+          />
+        </>
       }
     >
-      {query.isError && data ? (
-        <StatusBanner tone="warning" title="Courbe non actualisée" className="mb-4">
-          {query.error instanceof Error ? query.error.message : 'La requête a échoué.'} Les derniers
-          points reçus restent affichés.
-        </StatusBanner>
-      ) : null}
-      {query.isError && !data ? (
-        <StatusBanner
-          tone="danger"
-          title="Impossible de charger la courbe"
-          action={
-            <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-              <RotateCcw aria-hidden="true" />
-              Réessayer
-            </Button>
-          }
-        >
-          {query.error instanceof Error ? query.error.message : 'La requête a échoué.'}
-        </StatusBanner>
-      ) : query.isPending && !data ? (
-        <div className="bg-muted/40 h-72 animate-pulse rounded-md">
-          <span role="status" className="sr-only">
-            Chargement de la courbe
-          </span>
-        </div>
-      ) : data && !data.configured ? (
-        <EmptyState
-          title="Prometheus non configuré"
-          description="Renseignez PROMETHEUS_URL côté serveur pour activer la courbe."
-          icon={ChartColumnStacked}
-        />
-      ) : data && lines.length === 0 ? (
+      {lines.length === 0 ? (
         <EmptyState
           title={onlyKeys?.length ? 'Aucune donnée pour cette clé' : 'Pas encore d’historique'}
           description={
@@ -174,15 +172,16 @@ export function SpendHistoryPanel({
           }
           icon={ChartColumnStacked}
         />
-      ) : data ? (
+      ) : (
         <div>
           <Chart
             series={chartSeries}
             unit="currency"
             ariaLabel={`Coût Bifrost ${scope ? `pour ${scope} ` : ''}par ${unitLabel}, barres empilées par ${noun}, pour ${windowLabel}`}
             description={`Barres empilées des coûts Bifrost par ${unitLabel}, par ${noun}. La hauteur d'une colonne est le coût du créneau. ${detailLabel}. Totaux identiques à la somme des points.`}
-            height={290}
-            xLabelMode={fine ? 'utc-time' : 'utc-day'}
+            height={300}
+            rankedLegend={`Répartition par ${noun}`}
+            xLabelMode={mode === 'fine' ? 'utc-time' : 'utc-day'}
             table={{
               ...table,
               summaryHint:
@@ -192,8 +191,7 @@ export function SpendHistoryPanel({
             }}
             stepSeconds={chartStepSeconds}
             variant="bar"
-            dataKey={`bifrost-${data.window}-${data.granularity}${byProvider ? '-provider' : ''}${onlyKeys?.length ? `-${onlyKeys.join('-')}` : ''}`}
-            listLegend
+            dataKey={`bifrost-${data.window}-${mode === 'day' ? 'day' : data.granularity}${grouping !== 'key' ? `-${grouping}` : ''}${onlyKeys?.length ? `-${onlyKeys.join('-')}` : ''}${data.window === 'custom' ? `-${data.from}-${data.to.slice(0, 10)}` : ''}`}
             emptyTitle="Aucun point dans cette période"
           />
           {pointCount === 1 ? (
@@ -233,14 +231,14 @@ export function SpendHistoryPanel({
               <span>
                 {data.window === 'all'
                   ? 'Depuis le début (recherche limitée à 2 ans)'
-                  : `Période sélectionnée (Paris) : depuis le ${formatParisDateTime(data.from)}`}
+                  : `Période sélectionnée (Paris) : ${formatParisDateTime(data.from)} → ${formatParisDateTime(data.to)}`}
               </span>
               <span>Source UTC · backfill journalier daté au jour consommé.</span>
               <span>Le jour UTC à cheval sur le début de période est exclu du backfill.</span>
             </div>
           </details>
         </div>
-      ) : null}
+      )}
     </Panel>
   )
 }

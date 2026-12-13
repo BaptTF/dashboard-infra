@@ -226,6 +226,35 @@
 }
 
 @layer components {
+  .period-popover {
+    margin: auto auto 0;
+    width: min(100vw, 36rem);
+    max-width: 100vw;
+    max-height: 94dvh;
+    overscroll-behavior: contain;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .period-popover::backdrop {
+    background: rgb(12 16 34 / 36%);
+  }
+
+  html:has(.period-popover[open]) {
+    overflow: hidden;
+  }
+
+  @media (width >= 40rem) {
+    .period-popover {
+      margin: 0;
+      inset: max(12px, min(var(--anchor-y), 100dvh - 34rem)) min(var(--anchor-right), 100vw - 37rem)
+        auto auto;
+      max-height: calc(100dvh - 24px);
+    }
+    .period-popover::backdrop {
+      background: rgb(12 16 34 / 12%);
+    }
+  }
+
   .chart-tooltip {
     @apply border-border bg-popover text-popover-foreground rounded-md border px-3 py-2 text-xs shadow-lg;
     max-height: min(60vh, 320px);

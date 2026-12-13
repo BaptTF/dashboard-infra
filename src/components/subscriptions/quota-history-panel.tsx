@@ -277,11 +277,14 @@ export function QuotaHistoryPanel({
             xLabelMode="time"
             table={{
               ...table,
-              summaryHint: `Pas de ${data.stepSeconds / 3600} h`,
+              summaryHint:
+                data.stepSeconds < 3600
+                  ? `Pas de ${data.stepSeconds / 60} min`
+                  : `Pas de ${data.stepSeconds / 3600} h`,
               note: `${description} Première mesure : ${data.firstSampleAt ? formatParisDateTime(data.firstSampleAt) : 'inconnue'}.`,
             }}
             stepSeconds={data.stepSeconds}
-            dataKey={`quotas-${window}-${range}-${withDetails ? 'details' : 'totals'}`}
+            dataKey={`quotas-${window}-${range}-${withDetails ? 'details' : 'totals'}${range === 'custom' ? `-${data.from}-${data.to.slice(0, 10)}` : ''}`}
             listLegend
             sampling="minmax"
             emptyTitle="Aucun point dans cette fenêtre"

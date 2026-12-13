@@ -1,4 +1,4 @@
-import { Coins, Database, Users, Zap } from 'lucide-react'
+import { Coins, Database, Layers, Users, Zap } from 'lucide-react'
 import { MetricCard } from '~/components/metric-card'
 import {
   formatCurrency,
@@ -16,7 +16,6 @@ import {
   type SpendSource,
 } from '~/lib/spend-view'
 import type { SpendReport } from '~/lib/types'
-import { cn } from '~/lib/utils'
 
 export function SpendSummary({ report, source }: { report: SpendReport; source: SpendSource }) {
   const selectedKey = selectedBifrostKey(source)
@@ -57,22 +56,30 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
       (showLea ? lea.tokensIn + lea.cacheRead + lea.cacheWrite : 0),
   )
   const showHermes = showLeo || showLea
+  const models = new Map<string, number>()
+  for (const person of people) {
+    if (person.origin !== 'bifrost') continue
+    for (const provider of person.providers) {
+      for (const { model, cost } of provider.models)
+        models.set(model, (models.get(model) ?? 0) + cost)
+    }
+  }
+  const top = [...models].sort((a, b) => b[1] - a[1])[0]
 
   if (!showBifrost && !showHermes) return null
 
   return (
-    <div
-      className={cn(
-        'grid grid-cols-2 items-stretch gap-3 lg:gap-5',
-        showHermes ? 'lg:grid-cols-4' : 'md:grid-cols-3',
-      )}
-    >
+    <div className="grid grid-cols-2 items-stretch gap-3 lg:grid-cols-4 lg:gap-5">
       {showBifrost ? (
         <>
           <MetricCard
             label="Bifrost · coût"
             value={formatCurrency(bifrost.cost)}
-            hint={selectedKey ? `Clé ${selectedKey}` : 'Toutes les clés, Hermes inclus'}
+            hint={
+              selectedKey
+                ? `Clé ${selectedKey}`
+                : `${people.length} clé${people.length > 1 ? 's' : ''} · ${models.size} modèle${models.size > 1 ? 's' : ''}`
+            }
             icon={Coins}
             tone="primary"
           />
@@ -88,7 +95,9 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
             label="Bifrost · cache lu"
             value={formatTokens(bifrost.cacheRead)}
             valueTitle={formatTokensExact(bifrost.cacheRead)}
-            hint={`${formatPercent(cacheShare)} des tokens d’entrée`}
+            hint={
+              bifrost.tokensIn ? `${formatPercent(cacheShare)} des entrées` : 'Entrées inconnues'
+            }
             icon={Zap}
             tone="success"
           />
@@ -106,6 +115,22 @@ export function SpendSummary({ report, source }: { report: SpendReport; source: 
           value={formatDecimal(hermesSessions)}
           hint={`${formatPercent(hermesCache)} de cache · hors cumul`}
           icon={Users}
+          tone="warning"
+        />
+      ) : showBifrost ? (
+        <MetricCard
+          label="Premier modèle"
+          value={top && top[1] > 0 ? formatPercent(share(top[1], bifrost.cost)) : '—'}
+          hint={
+            top && top[1] > 0 ? (
+              <span className="block truncate" title={top[0]}>
+                {top[0] || 'Modèle inconnu'} · part du coût
+              </span>
+            ) : (
+              'Aucun coût ventilé'
+            )
+          }
+          icon={Layers}
           tone="warning"
         />
       ) : null}

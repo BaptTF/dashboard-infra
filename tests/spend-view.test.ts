@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   buildHermesRows,
   buildSpendRows,
+  filterSpendRows,
+  groupSpendByModel,
+  spendSeries,
   groupHermesByProvider,
   groupSpendByProvider,
   normalizeSpendGrouping,
@@ -30,6 +33,55 @@ describe('normalizeSpendGrouping', () => {
     expect(normalizeSpendGrouping('key')).toBe('key')
     expect(normalizeSpendGrouping('nope')).toBe('key')
     expect(normalizeSpendGrouping('provider')).toBe('provider')
+    expect(normalizeSpendGrouping('model')).toBe('model')
+  })
+
+  it('groups a shared model without duplicating costs and filters down to matching leaves', () => {
+    const rows = buildSpendRows(
+      ['blue', 'green'].map((key) =>
+        person(key, [
+          {
+            ...totals,
+            provider: 'demo',
+            cost: 10,
+            models: [
+              { ...totals, model: 'one', cost: 2 },
+              { ...totals, model: 'two', cost: 8 },
+            ],
+          },
+        ]),
+      ),
+    )
+    const models = groupSpendByModel(rows)
+    expect(models.map((m) => [m.label, m.cost])).toEqual([
+      ['two', 16],
+      ['one', 4],
+    ])
+    expect(models[0]?.children[0]?.children).toHaveLength(2)
+    expect(filterSpendRows(models, 'GREEN').map((m) => m.cost)).toEqual([8, 2])
+    expect(filterSpendRows(rows, 'ONE').map((m) => m.cost)).toEqual([2, 2])
+    expect(filterSpendRows(rows, 'else')).toHaveLength(0)
+    expect(rows[0]?.cost).toBe(10)
+  })
+
+  it('combines daily and live samples in UTC without adding days or changing the sum', () => {
+    const lines = spendSeries(
+      [
+        {
+          name: 'example',
+          points: [
+            { timestamp: 3600, value: 2 },
+            { timestamp: 86340, value: 3 },
+            { timestamp: 172800, value: 4 },
+          ],
+        },
+      ],
+      'day',
+    )
+    expect(lines[0]?.points).toEqual([
+      { x: 0, y: 5 },
+      { x: 172800000, y: 4 },
+    ])
   })
 })
 

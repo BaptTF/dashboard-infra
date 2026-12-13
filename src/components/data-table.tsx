@@ -28,6 +28,7 @@ export function DataTable<T>({
   getRowId,
   getRowLabel,
   getSubRows,
+  expandMatches = false,
   emptyLabel = 'Aucune ligne à afficher',
   footer,
   className,
@@ -38,16 +39,19 @@ export function DataTable<T>({
   getRowId: (row: T) => string
   getRowLabel: (row: T) => string
   getSubRows?: (row: T) => T[]
+  expandMatches?: boolean
   emptyLabel?: string
   /** One cell per column, aligned with `columns`. Hidden with the column on small screens. */
   footer?: ReactNode[]
   className?: string
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const captionId = useId()
 
   function toggle(id: string) {
-    setExpanded((previous) => {
+    const update = expandMatches ? setCollapsed : setExpanded
+    update((previous) => {
       const next = new Set(previous)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -59,12 +63,26 @@ export function DataTable<T>({
     const id = getRowId(row)
     const children = getSubRows?.(row) ?? []
     const hasChildren = children.length > 0
-    const isExpanded = expanded.has(id)
+    const isExpanded = expandMatches ? !collapsed.has(id) : expanded.has(id)
     const rowKey = ancestry.length > 0 ? `${ancestry.join('/')}/${id}` : id
 
     return (
       <Fragment key={rowKey}>
-        <TableRow className={cn(depth > 0 && 'bg-surface-raised')}>
+        <TableRow
+          className={cn(depth > 0 && 'bg-surface-raised', hasChildren && 'cursor-pointer')}
+          onClick={
+            hasChildren
+              ? (event) => {
+                  if (
+                    (event.target as HTMLElement).closest('button,a,input,select') ||
+                    window.getSelection()?.toString()
+                  )
+                    return
+                  toggle(id)
+                }
+              : undefined
+          }
+        >
           {columns.map((column, index) => {
             const className = cn(
               column.align === 'right' && 'text-right',

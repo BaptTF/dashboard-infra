@@ -7,29 +7,32 @@ import { usePublishFreshness } from '~/components/freshness'
 import { PageSkeleton, QueryState } from '~/components/query-state'
 import { StatusBanner } from '~/components/status-banner'
 import { TimeRangePicker } from '~/components/time-range-picker'
+import { PeriodPicker } from '~/components/period-picker'
 import { Badge } from '~/components/ui/badge'
 import { SpendHistoryPanel } from '~/components/consumption/spend-history-panel'
 import { SpendSummary } from '~/components/consumption/spend-summary'
 import { BifrostTable, HermesTable } from '~/components/consumption/spend-tables'
 import { SourceNotes } from '~/components/consumption/source-notes'
 import { UpdateIndicator } from '~/components/update-indicator'
-import { normalizeSpendWindow, spendWindowLabel } from '~/lib/dates'
-import { PERIOD_OPTIONS } from '~/lib/period-options'
-import { consumptionHistoryQueryOptions, consumptionReportQueryOptions } from '~/lib/queries'
+import { normalizePeriod } from '~/lib/dates'
+import { hasHermesWindow } from '~/lib/spend'
+import { consumptionReportQueryOptions } from '~/lib/queries'
 import {
   includesAgent,
   includesBifrost,
   normalizeSpendGrouping,
   selectedBifrostKey,
   type SpendGrouping,
+  type BucketMode,
   type SpendSource,
 } from '~/lib/spend-view'
-import type { SpendWindow } from '~/lib/types'
+import type { CalendarDates, SpendWindow } from '~/lib/types'
 
-interface ConsumptionSearch {
+interface ConsumptionSearch extends CalendarDates {
   window: SpendWindow
   source: SpendSource
   group: SpendGrouping
+  bucket?: BucketMode
 }
 
 function normalizeSource(value: unknown): SpendSource {
@@ -37,19 +40,23 @@ function normalizeSource(value: unknown): SpendSource {
 }
 
 export const Route = createFileRoute('/consommation')({
-  validateSearch: (search: Record<string, unknown>): ConsumptionSearch => ({
-    window: normalizeSpendWindow(typeof search.window === 'string' ? search.window : undefined),
-    source: normalizeSource(search.source),
-    group: normalizeSpendGrouping(search.group),
-  }),
-  loaderDeps: ({ search }) => ({ window: search.window }),
+  validateSearch: (search: Record<string, unknown>): ConsumptionSearch => {
+    const { range, ...dates } = normalizePeriod(search.window, search)
+    return {
+      window: range,
+      ...dates,
+      source: normalizeSource(search.source),
+      group: normalizeSpendGrouping(search.group),
+      bucket: search.bucket === 'day' || search.bucket === 'fine' ? search.bucket : undefined,
+    }
+  },
+  loaderDeps: ({ search: { window, from, to } }) => ({ window, from, to }),
   loader: async ({ context, deps }) => {
-    const requests = [
-      context.queryClient.prefetchQuery(consumptionReportQueryOptions(deps.window)),
-      context.queryClient.prefetchQuery(consumptionHistoryQueryOptions(deps.window)),
-    ]
+    const request = context.queryClient.prefetchQuery(
+      consumptionReportQueryOptions(deps.window, deps),
+    )
     // Same rule as the subscriptions page: SSR waits, client navigation does not.
-    if (typeof window === 'undefined') await Promise.all(requests)
+    if (typeof window === 'undefined') await request
   },
   head: () => ({
     meta: [{ title: 'Consommation — Pilotage IA' }],
@@ -64,23 +71,9 @@ const sourceOptions = [
   { value: 'lea', label: 'Léa', title: 'Clé Bifrost hermes-lea et détail Hermes par personne' },
 ] as const
 
-const groupOptions = [
-  {
-    value: 'key',
-    label: 'Par clé',
-    title: 'Une ligne et une courbe par clé Bifrost, puis le fournisseur',
-  },
-  {
-    value: 'provider',
-    label: 'Par fournisseur',
-    title: 'Une ligne et une courbe par fournisseur, par exemple opencode-go',
-  },
-] as const
-
 function ConsumptionPage() {
   const search = Route.useSearch()
-  const reportQuery = useQuery(consumptionReportQueryOptions(search.window))
-  const historyQuery = useQuery(consumptionHistoryQueryOptions(search.window))
+  const reportQuery = useQuery(consumptionReportQueryOptions(search.window, search))
   const report = reportQuery.data
 
   usePublishFreshness({
@@ -88,6 +81,7 @@ function ConsumptionPage() {
     lastSuccessAt: report?.fetchedAt ? new Date(report.fetchedAt).getTime() : null,
     stale: reportQuery.isError,
     failed: reportQuery.isError,
+    partial: Boolean(report?.hermesError),
     loading: reportQuery.isPending && report === undefined,
     source: 'consommation',
   })
@@ -105,13 +99,15 @@ function ConsumptionPage() {
       }
       actions={
         <>
+          <PeriodPicker param="window" value={search.window} reference={report?.fetchedAt} />
           <TimeRangePicker
-            param="window"
-            value={search.window}
-            options={PERIOD_OPTIONS}
-            label="Période calendaire"
+            param="source"
+            value={search.source}
+            options={sourceOptions}
+            label="Source de consommation"
+            className="w-full sm:w-auto"
           />
-          <UpdateIndicator active={reportQuery.isFetching || historyQuery.isFetching} />
+          <UpdateIndicator active={reportQuery.isFetching} />
         </>
       }
     >
@@ -158,14 +154,14 @@ function ConsumptionPage() {
               <div className="space-y-4">
                 <EmptyState
                   title="Aucune consommation sur cette période"
-                  description={`La fenêtre ${spendWindowLabel(data.window)} ne contient aucun compteur Bifrost ni aucune jauge Hermes.`}
+                  description={`Aucun relevé pour « ${data.windowLabel} ». Essayez une autre période.`}
                   icon={Database}
                 />
-                <SpendHistoryPanel
-                  query={historyQuery}
-                  windowLabel={data.windowLabel}
-                  grouping={search.group}
-                />
+                {data.hermesError && (
+                  <StatusBanner tone="warning" title="Relevé partiel">
+                    {data.hermesError}
+                  </StatusBanner>
+                )}
               </div>
             )
           }
@@ -181,59 +177,34 @@ function ConsumptionPage() {
             (includesAgent(search.source, 'leo') &&
               (data.leo.length > 0 || data.leoOther != null)) ||
             (includesAgent(search.source, 'lea') && (data.lea.length > 0 || data.leaOther != null))
-          const hermesAllTime = data.window === 'all'
+          const hermesAvailable = hasHermesWindow(data.window) && !data.hermesError
+          const onlyKeys = selectedKey ? [selectedKey] : undefined
 
           return (
             <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-1 items-center justify-between gap-2 sm:flex-none sm:gap-3">
-                  <span className="text-muted-foreground text-[13px] font-medium">Source</span>
-                  <TimeRangePicker
-                    param="source"
-                    value={search.source}
-                    options={sourceOptions}
-                    label="Source de consommation"
-                    size="sm"
-                    className="bg-secondary"
-                  />
-                </div>
-                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:gap-3">
-                  <span className="text-muted-foreground text-[13px] font-medium">
-                    Regroupement
-                  </span>
-                  <TimeRangePicker
-                    param="group"
-                    value={search.group}
-                    options={groupOptions}
-                    label="Regroupement de la courbe et des tableaux"
-                    history="replace"
-                    size="sm"
-                    className="bg-secondary"
-                  />
-                </div>
-              </div>
-
+              {data.hermesError && (
+                <StatusBanner tone="warning" title="Relevé partiel">
+                  {data.hermesError}
+                </StatusBanner>
+              )}
               <SpendSummary report={data} source={search.source} />
 
-              {includesBifrost(search.source) ? (
+              {bifrostHasData ? (
                 <SpendHistoryPanel
-                  query={historyQuery}
+                  data={data.history}
                   windowLabel={data.windowLabel}
-                  onlyKeys={selectedKey ? [selectedKey] : undefined}
+                  onlyKeys={onlyKeys}
                   grouping={search.group}
+                  bucket={search.bucket}
                 />
               ) : null}
 
               {filteredHasData ? (
                 <>
-                  {includesBifrost(search.source) ? (
-                    <BifrostTable
-                      report={data}
-                      onlyKeys={selectedKey ? [selectedKey] : undefined}
-                      grouping={search.group}
-                    />
+                  {bifrostHasData ? (
+                    <BifrostTable report={data} onlyKeys={onlyKeys} grouping={search.group} />
                   ) : null}
-                  {!hermesAllTime && includesAgent(search.source, 'leo') ? (
+                  {hermesAvailable && includesAgent(search.source, 'leo') ? (
                     <HermesTable
                       title="Hermes Léo · personnes Telegram"
                       description="Cron, API et TUI figurent dans « Hors Telegram »."
@@ -244,7 +215,7 @@ function ConsumptionPage() {
                       grouping={search.group}
                     />
                   ) : null}
-                  {!hermesAllTime && includesAgent(search.source, 'lea') ? (
+                  {hermesAvailable && includesAgent(search.source, 'lea') ? (
                     <HermesTable
                       title="Hermes Léa · Telegram et OpenClaw"
                       description="OpenClaw est compté à la date des transcriptions."
@@ -255,17 +226,12 @@ function ConsumptionPage() {
                       grouping={search.group}
                     />
                   ) : null}
-                  {hermesAllTime &&
+                  {!hasHermesWindow(data.window) &&
                   (includesAgent(search.source, 'leo') || includesAgent(search.source, 'lea')) ? (
-                    <StatusBanner
-                      tone="info"
-                      title="Vue Hermes par personne indisponible pour Depuis le début"
-                    >
-                      Les jauges Hermes ne sont pas exportées sur cette période. Les totaux Bifrost{' '}
-                      {selectedKey ? `de la clé ${selectedKey}` : 'de toutes les clés'} restent
-                      affichés ci-dessus ; choisissez une période plus courte (Mois en cours à 1 an)
-                      pour le détail par personne.
-                    </StatusBanner>
+                    <p className="text-muted-foreground text-[13px]">
+                      Vue Hermes par personne indisponible sur cette période. Choisissez « Mois en
+                      cours », « 3 mois », « 6 mois » ou « 1 an » pour voir les sessions.
+                    </p>
                   ) : null}
                 </>
               ) : (

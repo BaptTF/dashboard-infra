@@ -1,9 +1,10 @@
-import type { HistoryRange, QuotaWindow, SpendWindow } from './types'
+import { periodLabels } from './period-options'
+import type { CalendarDates, HistoryRange, Period, QuotaWindow, SpendWindow } from './types'
 
 export const PARIS_TIME_ZONE = 'Europe/Paris'
 
-export const SPEND_WINDOWS: readonly SpendWindow[] = ['1m', '3m', '6m', '1y', 'all']
-export const HISTORY_RANGES: readonly HistoryRange[] = ['1m', '3m', '6m', '1y', 'all']
+export const SPEND_WINDOWS = [...periodLabels.keys()]
+export const HISTORY_RANGES = SPEND_WINDOWS
 export const QUOTA_WINDOWS: readonly QuotaWindow[] = ['monthly', 'weekly', 'daily', 'rolling']
 
 const frenchDate = new Intl.DateTimeFormat('fr-FR', {
@@ -157,12 +158,13 @@ export function startOfParisMonth(now: Date, monthsBack = 1): Date {
 
 export interface WindowBounds {
   from: Date
+  to: Date
   range: string
   label: string
 }
 
 export function normalizeSpendWindow(value: string | undefined): SpendWindow {
-  return value === '3m' || value === '6m' || value === '1y' || value === 'all' ? value : '1m'
+  return SPEND_WINDOWS.find((id) => id === value) ?? '1m'
 }
 
 export function normalizeHistoryRange(value: string | undefined): HistoryRange {
@@ -176,6 +178,130 @@ export function normalizeQuotaWindow(value: string | undefined): QuotaWindow {
   return 'monthly'
 }
 
+const dayMs = 86_400_000
+const monthCounts = { '1m': 1, '3m': 3, '6m': 6, '1y': 12 } as const
+const calendarFormat = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+function isoDay(ms: number) {
+  return new Date(ms).toISOString().slice(0, 10)
+}
+
+export function parisDay(now: Date) {
+  const { year, month, day } = zonedParts(now)
+  return isoDay(Date.UTC(year, month - 1, day))
+}
+
+export function moveDay(day: string, count: number) {
+  return isoDay(Date.parse(day) + count * dayMs)
+}
+
+export function monthStart(day: string, offset = 0) {
+  const d = new Date(day)
+  return isoDay(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset, 1))
+}
+
+function parisMidnight(day: string) {
+  const d = new Date(day)
+  return zonedWallTimeToUtc(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
+}
+
+export function validDay(day: unknown): day is string {
+  return (
+    typeof day === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) &&
+    isoDay(Date.parse(day)) === day
+  )
+}
+
+export function validDates(from: unknown, to: unknown, today: string) {
+  return validDay(from) && validDay(to) && from <= to && to <= today && from >= moveDay(today, -730)
+}
+
+export function normalizePeriod(
+  raw: unknown,
+  dates: { from?: unknown; to?: unknown },
+  now = new Date(),
+): Period {
+  const range = normalizeSpendWindow(typeof raw === 'string' ? raw : undefined)
+  if (range !== 'custom') return { range }
+  const { from, to } = dates
+  return typeof from === 'string' && typeof to === 'string' && validDates(from, to, parisDay(now))
+    ? { range, from, to }
+    : { range: '1m' }
+}
+
+export function calendarSelection(
+  now: Date,
+  id: SpendWindow,
+  dates: CalendarDates = {},
+): Required<CalendarDates> {
+  const today = parisDay(now)
+  const { range, from, to } = normalizePeriod(id, dates, now)
+  if (range === 'custom' && from && to) return { from, to }
+  if (range === 'yesterday') {
+    const day = moveDay(today, -1)
+    return { from: day, to: day }
+  }
+  if (range === 'last-month')
+    return { from: monthStart(today, -1), to: moveDay(monthStart(today), -1) }
+  if (range === 'today' || range === '7d' || range === '30d' || range === 'all') {
+    const offset = { today: 0, '7d': 6, '30d': 29, all: 730 }[range]
+    return { from: moveDay(today, -offset), to: today }
+  }
+  return { from: monthStart(today, 1 - monthCounts[range === 'custom' ? '1m' : range]), to: today }
+}
+
+export function calendarLabel({ from, to }: Required<CalendarDates>) {
+  return calendarFormat.formatRange(new Date(from), new Date(to))
+}
+
+export function shiftPeriod(
+  now: Date,
+  range: SpendWindow,
+  dates: CalendarDates,
+  direction: -1 | 1,
+): Period | null {
+  if (range === 'all') return null
+  const today = parisDay(now)
+  const selection = calendarSelection(now, range, dates)
+  const length = (Date.parse(selection.to) - Date.parse(selection.from)) / dayMs + 1
+  const wholeMonths = selection.from.endsWith('-01') && moveDay(selection.to, 1).endsWith('-01')
+  const first = new Date(selection.from)
+  const last = new Date(selection.to)
+  const count =
+    range === '1m' || range === '3m' || range === '6m' || range === '1y'
+      ? monthCounts[range]
+      : wholeMonths && range !== '30d'
+        ? 12 * (last.getUTCFullYear() - first.getUTCFullYear()) +
+          last.getUTCMonth() -
+          first.getUTCMonth() +
+          1
+        : 0
+  const from = count
+    ? monthStart(selection.from, direction * count)
+    : moveDay(selection.from, length * direction)
+  const end = count ? moveDay(monthStart(from, count), -1) : moveDay(from, length - 1)
+  const to = end > today ? today : end
+  if (!validDates(from, to, today)) return null
+  for (const id of SPEND_WINDOWS) {
+    if (id === 'custom' || id === 'all') continue
+    const preset = calendarSelection(now, id)
+    if (
+      from === preset.from &&
+      to === preset.to &&
+      (!count || id in monthCounts || id === 'last-month')
+    )
+      return { range: id }
+  }
+  return { range: 'custom', from, to }
+}
+
 /**
  * Calendar windows in Europe/Paris. One month means the current calendar month;
  * longer choices walk back whole months and still start on the 1st at 00:00.
@@ -183,23 +309,14 @@ export function normalizeQuotaWindow(value: string | undefined): QuotaWindow {
  * first sample that actually exists. Prometheus needs at least five minutes,
  * even in the first seconds of a month.
  */
-export function windowBounds(now: Date, id: SpendWindow): WindowBounds {
-  const label =
-    id === '3m'
-      ? '3 mois'
-      : id === '6m'
-        ? '6 mois'
-        : id === '1y'
-          ? '1 an'
-          : id === 'all'
-            ? 'Depuis le début'
-            : 'Mois en cours'
-  const from =
-    id === 'all'
-      ? new Date(now.getTime() - 2 * 365.25 * 24 * 60 * 60 * 1000)
-      : startOfParisMonth(now, id === '3m' ? 3 : id === '6m' ? 6 : id === '1y' ? 12 : 1)
-  const seconds = Math.max(300, Math.floor((now.getTime() - from.getTime()) / 1000))
-  return { from, range: `${seconds}s`, label }
+export function windowBounds(now: Date, id: SpendWindow, dates: CalendarDates = {}): WindowBounds {
+  const period = normalizePeriod(id, dates, now)
+  const days = calendarSelection(now, period.range, period)
+  const from = id === 'all' ? new Date(now.getTime() - 730.5 * dayMs) : parisMidnight(days.from)
+  const to = days.to === parisDay(now) ? now : parisMidnight(moveDay(days.to, 1))
+  const label = period.range === 'custom' ? calendarLabel(days) : spendWindowLabel(period.range)
+  const seconds = Math.max(300, Math.floor((to.getTime() - from.getTime()) / 1000))
+  return { from, to, range: `${seconds}s`, label }
 }
 
 export function historyRangeStart(now: Date, range: HistoryRange): Date {
@@ -247,15 +364,7 @@ export function quotaWindowInvariant(window: QuotaWindow): string {
 }
 
 export function spendWindowLabel(window: SpendWindow): string {
-  return window === '3m'
-    ? '3 mois'
-    : window === '6m'
-      ? '6 mois'
-      : window === '1y'
-        ? '1 an'
-        : window === 'all'
-          ? 'Depuis le début'
-          : 'Mois en cours'
+  return periodLabels.get(window) ?? 'Mois en cours'
 }
 
 export function formatParisDate(value: Date | number | string | null | undefined): string {

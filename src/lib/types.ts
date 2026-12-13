@@ -1,8 +1,16 @@
 export type QuotaWindow = 'monthly' | 'weekly' | 'rolling' | 'daily'
 /** Same calendar vocabulary as the consumption page. */
 export type HistoryRange = SpendWindow
-export type SpendWindow = '1m' | '3m' | '6m' | '1y' | 'all'
-export type SpendGranularity = 'hour' | '6h' | '12h' | 'day'
+export type SpendWindow =
+  'today' | 'yesterday' | '7d' | '30d' | '1m' | 'last-month' | '3m' | '6m' | '1y' | 'all' | 'custom'
+export type SpendGranularity = '15min' | 'hour' | '6h' | '12h' | 'day'
+export interface CalendarDates {
+  from?: string
+  to?: string
+}
+export interface Period extends CalendarDates {
+  range: SpendWindow
+}
 export type Severity = 0 | 1 | 2
 
 export interface MetricSample {
@@ -188,6 +196,7 @@ export interface SpendReport {
   from: string
   window: SpendWindow
   windowLabel: string
+  hermesError?: string
   error?: string
   people: PersonSpend[]
   leo: LeoUser[]
@@ -205,6 +214,7 @@ export interface SpendPersonDailySeries {
 export interface SpendProviderSlice {
   virtualKey: string
   provider: string
+  model: string
   points: MetricPoint[]
 }
 
@@ -222,6 +232,8 @@ export interface SpendHistory {
   firstSampleAt: string | null
   error?: string
 }
+
+export type SpendDashboard = SpendReport & { history: SpendHistory }
 
 export type BillingQuality = 'declared' | 'invoice' | 'estimate'
 

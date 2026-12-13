@@ -1421,7 +1421,7 @@ function counterScale(person: FixturePerson, metric: string): number | null {
 function spendHistory(model: MockModel, params: URLSearchParams, metric: string): MockResponse {
   const start = Number(params.get('start'))
   const end = Number(params.get('end'))
-  const step = Math.max(3600, Number(params.get('step')) || DAY)
+  const step = Math.max(900, Number(params.get('step')) || DAY)
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
     return { status: 200, body: matrix([]) }
   }
@@ -1477,7 +1477,7 @@ function spendHistory(model: MockModel, params: URLSearchParams, metric: string)
       model: 'late-backfill-model',
       backfill: 'opencode',
     },
-    values: lateValues.filter(([timestamp]) => timestamp <= end),
+    values: lateValues.filter(([timestamp]) => timestamp >= start && timestamp <= end),
   })
 
   // One isolated backfill point: the first day of activity is still datable.

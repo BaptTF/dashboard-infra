@@ -1,5 +1,6 @@
-import { windowBounds } from './dates'
+import { normalizeSpendWindow, windowBounds } from './dates'
 import type {
+  CalendarDates,
   LeoModel,
   LeoProvider,
   LeoUser,
@@ -39,10 +40,15 @@ export const BIFROST_TOKEN_METRICS = [
 ] as const
 
 export function normalizeWindow(id: string | undefined): SpendWindow {
-  return id === '3m' || id === '6m' || id === '1y' || id === 'all' ? id : '1m'
+  return normalizeSpendWindow(id)
+}
+
+export function hasHermesWindow(id: SpendWindow) {
+  return id === '1m' || id === '3m' || id === '6m' || id === '1y'
 }
 
 export function buildSpendQueries(id: SpendWindow): string[] {
+  if (!hasHermesWindow(id)) return []
   const hermes = (metric: string, agent: 'leo' | 'lea') =>
     `${DEDUPE}(${metric}{agent="${agent}",window="${id}"})`
   return [
@@ -71,20 +77,12 @@ export function buildSpendCostQuery(lookback = BIFROST_COST_LOOKBACK): string {
 /** Evaluations are aligned on UTC midnight, just after the 23:59 backfill sample. */
 const DAY_SECONDS = 86_400
 
-const GRANULARITY_SECONDS: Record<SpendWindow, number> = {
-  '1m': 3_600,
-  '3m': 6 * 3_600,
-  '6m': 12 * 3_600,
-  '1y': DAY_SECONDS,
-  all: DAY_SECONDS,
-}
-
-const GRANULARITY_LABEL: Record<SpendWindow, SpendGranularity> = {
-  '1m': 'hour',
-  '3m': '6h',
-  '6m': '12h',
-  '1y': 'day',
-  all: 'day',
+const GRANULARITY_SECONDS: Record<SpendGranularity, number> = {
+  '15min': 900,
+  hour: 3_600,
+  '6h': 6 * 3_600,
+  '12h': 12 * 3_600,
+  day: DAY_SECONDS,
 }
 
 export interface SpendHistoryPlan {
@@ -112,9 +110,24 @@ function referenceWindowStart(now: Date): Date {
   )
 }
 
-export function spendHistoryPlan(id: SpendWindow, now: Date): SpendHistoryPlan {
-  const bounds = windowBounds(now, id)
-  const bucketSeconds = GRANULARITY_SECONDS[id]
+export function spendHistoryPlan(
+  id: SpendWindow,
+  now: Date,
+  dates: CalendarDates = {},
+): SpendHistoryPlan {
+  const bounds = windowBounds(now, id, dates)
+  const days = (bounds.to.getTime() - bounds.from.getTime()) / 86_400_000
+  const granularity: SpendGranularity =
+    id === 'today' || id === 'yesterday' || (id === 'custom' && days <= 2.1)
+      ? '15min'
+      : days <= 32
+        ? 'hour'
+        : days <= 93
+          ? '6h'
+          : days <= 185
+            ? '12h'
+            : 'day'
+  const bucketSeconds = GRANULARITY_SECONDS[granularity]
   const fromSeconds = bounds.from.getTime() / 1000
   const queryFromSeconds = Math.floor(fromSeconds / DAY_SECONDS) * DAY_SECONDS
   const referenceStart = referenceWindowStart(now)
@@ -123,14 +136,14 @@ export function spendHistoryPlan(id: SpendWindow, now: Date): SpendHistoryPlan {
   )
   return {
     from: bounds.from,
-    to: now,
+    to: bounds.to,
     queryFrom: new Date(queryFromSeconds * 1000),
     baselineFrom,
     queryStepSeconds: bucketSeconds,
     stepSeconds: bucketSeconds,
     bucketSeconds,
     reconstructFrom: Math.floor(fromSeconds / bucketSeconds) * bucketSeconds,
-    granularity: GRANULARITY_LABEL[id],
+    granularity,
   }
 }
 
@@ -210,7 +223,7 @@ export function reconstructBifrostCost(
         if (delta < 0) delta = point.value
       }
       previous = point.value
-      if (delta <= 0) continue
+      if (delta <= 0 || point.timestamp <= fromSeconds || point.timestamp > toSeconds) continue
 
       // Backfill samples are daily counters dated by their consumed UTC day.
       // Do not spread a daily total over a 1h/6h/12h bucket: that would invent
@@ -223,13 +236,15 @@ export function reconstructBifrostCost(
         if (dayStart < fromSeconds) continue
         bucket = dayStart + DAY_SECONDS - 60
       } else {
-        bucket = Math.floor(point.timestamp / plan.bucketSeconds) * plan.bucketSeconds
+        bucket =
+          Math.floor(Math.min(point.timestamp, toSeconds - 0.001) / plan.bucketSeconds) *
+          plan.bucketSeconds
         if (bucket < plan.reconstructFrom) continue
       }
       if (bucket > toSeconds) continue
 
       addCurveDelta(byKey, virtualKey, bucket, delta)
-      addCurveDelta(bySlice, `${virtualKey}\u0000${provider}`, bucket, delta)
+      addCurveDelta(bySlice, modelId, bucket, delta)
       const aggregate = byModel.get(modelId)
       if (aggregate) aggregate.cost += delta
       else
@@ -253,12 +268,13 @@ export function reconstructBifrostCost(
 
   const providerSlices: SpendProviderSlice[] = []
   for (const [id, buckets] of bySlice) {
-    const split = id.indexOf('\u0000')
+    const [virtualKey = '', provider = '', model = ''] = id.split('\u0000')
     const points = curvePoints(buckets)
     if (points.length === 0) continue
     providerSlices.push({
-      virtualKey: id.slice(0, split),
-      provider: id.slice(split + 1),
+      virtualKey,
+      provider,
+      model,
       points,
     })
   }
@@ -296,11 +312,13 @@ function curvePoints(buckets: Map<number, number>): MetricPoint[] {
 export function groupSpendCurveByProvider(
   slices: SpendProviderSlice[],
   onlyKeys?: string[],
+  dimension: 'provider' | 'model' = 'provider',
 ): { label: string; points: MetricPoint[] }[] {
   const selected = onlyKeys ? slices.filter((slice) => onlyKeys.includes(slice.virtualKey)) : slices
   const byProvider = new Map<string, Map<number, number>>()
   for (const slice of selected) {
-    const label = slice.provider || 'Sans fournisseur'
+    const label =
+      slice[dimension] || (dimension === 'model' ? 'Modèle inconnu' : 'Sans fournisseur')
     for (const point of slice.points) {
       addCurveDelta(byProvider, label, point.timestamp, point.value)
     }
@@ -784,8 +802,9 @@ export function makeErrorReport(
   id: SpendWindow,
   error: string,
   meta: { configured: boolean; mockMode: boolean } = { configured: false, mockMode: false },
+  dates?: CalendarDates,
 ): SpendReport {
-  const bounds = windowBounds(now, id)
+  const bounds = windowBounds(now, id, dates)
   return {
     configured: meta.configured,
     mockMode: meta.mockMode,
@@ -818,8 +837,9 @@ export function makeReport(
     leaSessions: MetricSample[]
   },
   meta: { mockMode: boolean } = { mockMode: false },
+  dates?: CalendarDates,
 ): SpendReport {
-  const bounds = windowBounds(now, id)
+  const bounds = windowBounds(now, id, dates)
   const report = assembleReport({
     cost: samples.cost,
     input: samples.input,

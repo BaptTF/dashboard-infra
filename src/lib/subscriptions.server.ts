@@ -1,4 +1,4 @@
-import { historyRangeStart, normalizeHistoryRange, normalizeQuotaWindow } from './dates'
+import { normalizePeriod, normalizeQuotaWindow, windowBounds } from './dates'
 import { subscriptionJoinKey } from './providers'
 import { subscriptionEnds } from './subscription-ends.server'
 import {
@@ -20,6 +20,7 @@ import {
 import type { PrometheusConfig, PrometheusClient } from './prometheus.server'
 import type {
   HistoryRange,
+  CalendarDates,
   MetricSample,
   QuotaHistory,
   QuotaHistorySeries,
@@ -158,11 +159,17 @@ export async function fetchSubscriptionsOverview(
   }
 }
 
-export function historyStepSeconds(range: HistoryRange, window?: QuotaWindow): number {
+export function historyStepSeconds(range: HistoryRange, window?: QuotaWindow, days = 0): number {
   // The rolling window lasts 5 h: a coarser step would sample different phases
   // of the cycle and make the curve look random. Keep one point per hour.
-  if (window === 'rolling') return 60 * 60
+  if (range === 'today' || range === 'yesterday' || (range === 'custom' && days <= 2.1)) return 300
+  if (range === '7d' || (range === 'custom' && days <= 8)) return 900
+  if (window === 'rolling') return days > 450 ? 7200 : 3600
+  if (range === 'custom')
+    return days <= 32 ? 3600 : days <= 93 ? 21600 : days <= 185 ? 43200 : 86400
   switch (range) {
+    case 'last-month':
+    case '30d':
     case '1m':
       return 60 * 60
     case '3m':
@@ -181,19 +188,23 @@ function historyWindow(raw: string): QuotaWindow | null {
 export async function fetchQuotaHistory(
   client: PrometheusClient | null,
   config: PrometheusConfig,
-  input: { window?: string; range?: string },
+  input: { window?: string; range?: string } & CalendarDates,
   now = new Date(),
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<QuotaHistory> {
   const window = normalizeQuotaWindow(input.window)
-  const range = normalizeHistoryRange(input.range)
-  const from = historyRangeStart(now, range)
-  const stepSeconds = historyStepSeconds(range, window)
+  const period = normalizePeriod(input.range, input, now)
+  const { from, to } = windowBounds(now, period.range, period)
+  const stepSeconds = historyStepSeconds(
+    period.range,
+    window,
+    (to.getTime() - from.getTime()) / 86_400_000,
+  )
   const base: QuotaHistory = {
     configured: config.configured,
     mockMode: config.mockMode,
     from: from.toISOString(),
-    to: now.toISOString(),
+    to: to.toISOString(),
     stepSeconds,
     window,
     series: [],
@@ -206,7 +217,7 @@ export async function fetchQuotaHistory(
     const rows = await client.queryRange(
       quotaHistoryQuery(window),
       Math.floor(from.getTime() / 1000),
-      Math.floor(now.getTime() / 1000),
+      Math.floor((to.getTime() - (to < now ? 1 : 0)) / 1000),
       stepSeconds,
     )
     const raw: QuotaHistorySeries[] = []

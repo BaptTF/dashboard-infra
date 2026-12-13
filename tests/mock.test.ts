@@ -7,7 +7,7 @@ import {
   spendHistoryPlan,
   sumPeople,
 } from '~/lib/spend'
-import { fetchSpendHistory, fetchSpendReport } from '~/lib/spend.server'
+import { fetchSpendReport } from '~/lib/spend.server'
 import type { PrometheusConfig } from '~/lib/prometheus.server'
 import {
   MOCK_SCENARIOS,
@@ -306,11 +306,38 @@ const config: PrometheusConfig = {
 }
 
 describe('report and history share one Bifrost cost truth', () => {
+  it('reads a closed range once without pulling in today’s counters or Hermes gauges', async () => {
+    const calls: URL[] = []
+    const client = new PrometheusClient(config.baseUrl!, 5000, async (input) => {
+      const url = new URL(String(input))
+      calls.push(url)
+      const response = handlePrometheusRequest(url.pathname, url.searchParams, 'nominal', now)
+      return Response.json(response.body)
+    })
+    const report = await fetchSpendReport(client, config, 'custom', now, {
+      from: '2026-11-08',
+      to: '2026-11-09',
+    })
+    expect(report.history.from).toBe('2026-11-07T23:00:00.000Z')
+    expect(report.history.to).toBe('2026-11-09T23:00:00.000Z')
+    expect(report.history.series.length).toBeGreaterThan(0)
+    expect(report.leo).toEqual([])
+    expect(calls.every((url) => url.pathname.endsWith('/query_range'))).toBe(true)
+    expect(
+      calls.filter((url) => url.searchParams.get('query')?.includes('bifrost_cost_total')),
+    ).toHaveLength(2)
+    expect(
+      calls.every(
+        (url) => Number(url.searchParams.get('end')) <= Date.parse(report.history.to) / 1000,
+      ),
+    ).toBe(true)
+  })
+
   it('makes the curve sum equal each key cost for 1m, 3m and all', async () => {
     const client = mockClient()
     for (const window of ['1m', '3m', 'all'] as const) {
       const report = await fetchSpendReport(client, config, window, now)
-      const history = await fetchSpendHistory(client, config, window, now)
+      const { history } = report
       expect(report.error).toBeUndefined()
       expect(history.error).toBeUndefined()
       expect(report.people.some((person) => person.virtualKey === 'hermes-leo')).toBe(true)
@@ -335,14 +362,19 @@ describe('report and history share one Bifrost cost truth', () => {
       )
       expect(providerCurve).toBeCloseTo(curve)
       // Hermes views are a second presentation, never an extra amount.
-      expect(report.leo.length).toBeGreaterThan(0)
-      expect(report.lea.length).toBeGreaterThan(0)
+      if (window === 'all') {
+        expect(report.leo).toEqual([])
+        expect(report.lea).toEqual([])
+      } else {
+        expect(report.leo.length).toBeGreaterThan(0)
+        expect(report.lea.length).toBeGreaterThan(0)
+      }
     }
   })
 
   it('starts all-time at the first real sample, not at the two-year limit', async () => {
     const client = mockClient()
-    const history = await fetchSpendHistory(client, config, 'all', now)
+    const { history } = await fetchSpendReport(client, config, 'all', now)
     expect(history.granularity).toBe('day')
     expect(history.firstSampleAt).not.toBeNull()
     const first = Date.parse(history.firstSampleAt ?? '')

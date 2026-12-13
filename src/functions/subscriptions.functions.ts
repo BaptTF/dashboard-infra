@@ -1,13 +1,16 @@
 import { createServerFn } from '@tanstack/react-start'
 import { setResponseHeaders } from '@tanstack/react-start/server'
 import { z } from 'zod'
+import { HISTORY_RANGES } from '~/lib/dates'
 import { getPrometheusConfig, PrometheusClient } from '~/lib/prometheus.server'
 import { fetchQuotaHistory, fetchSubscriptionsOverview } from '~/lib/subscriptions.server'
 import type { QuotaHistory, SubscriptionsOverview } from '~/lib/types'
 
 const historyInput = z.object({
   window: z.enum(['monthly', 'weekly', 'rolling', 'daily']).catch('monthly'),
-  range: z.enum(['1m', '3m', '6m', '1y', 'all']).catch('1m'),
+  range: z.enum(HISTORY_RANGES).catch('1m'),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
 })
 
 function noStore() {

@@ -12,7 +12,7 @@ import {
   totalsByCurrency,
 } from '~/lib/billing'
 import { formatMoney } from '~/lib/format'
-import { formatParisDate } from '~/lib/dates'
+import { calendarLabel, formatParisDate, validDay } from '~/lib/dates'
 import type { BillingCharge, BillingMonthly, BillingQuality, BillingRate } from '~/lib/types'
 import { DataTable, type DataTableColumn } from '../data-table'
 import { Panel } from '../panel'
@@ -61,6 +61,24 @@ function SectionAmount({ rows }: { rows: { currency: string; amount: number }[] 
 
 const secondary = 'hidden md:table-cell'
 
+function chargePeriod(row: BillingCharge) {
+  const { periodStart: from, periodEnd: to } = row
+  return validDay(from) && validDay(to) && from <= to
+    ? calendarLabel({ from, to })
+    : `${from} → ${to}`
+}
+
+function Resource({ row }: { row: BillingCharge | BillingMonthly }) {
+  if (!row.resource || row.resource === row.item) return null
+  const identifier = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(row.resource)
+  return (
+    <span className="text-muted-foreground wrap-anywhere" title={row.resource}>
+      {' '}
+      · {identifier ? `Réf. ${row.resource.slice(0, 8)}` : row.resource}
+    </span>
+  )
+}
+
 function ProviderCell({ row }: { row: BillingCharge | BillingMonthly }) {
   const charge = 'periodStart' in row
   return (
@@ -70,13 +88,9 @@ function ProviderCell({ row }: { row: BillingCharge | BillingMonthly }) {
         <p>
           {billingAccountLabel(row.provider, row.account)} ·{' '}
           {billingChargeItemLabel(row.provider, row.item)}
-          {row.resource !== row.item ? ` · ${row.resource}` : ''}
+          <Resource row={row} />
         </p>
-        {charge && (
-          <p>
-            {row.periodStart} → {row.periodEnd}
-          </p>
-        )}
+        {charge && <p>{chargePeriod(row)}</p>}
         <QualityBadge quality={row.quality} />
       </div>
       {!charge && row.endsAt && (
@@ -147,21 +161,19 @@ const chargeColumns = (rates: BillingRate[]): DataTableColumn<BillingCharge>[] =
     header: 'Poste',
     className: secondary,
     headerClassName: secondary,
-    cell: (row) =>
-      row.resource !== row.item
-        ? `${billingChargeItemLabel(row.provider, row.item)} · ${row.resource}`
-        : billingChargeItemLabel(row.provider, row.item),
+    cell: (row) => (
+      <>
+        {billingChargeItemLabel(row.provider, row.item)}
+        <Resource row={row} />
+      </>
+    ),
   },
   {
     key: 'period',
     header: 'Période',
     className: secondary,
     headerClassName: secondary,
-    cell: (row) => (
-      <span className="tabular-nums">
-        {row.periodStart} → {row.periodEnd}
-      </span>
-    ),
+    cell: (row) => <span className="tabular-nums">{chargePeriod(row)}</span>,
   },
   {
     key: 'quality',

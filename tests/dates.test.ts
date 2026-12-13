@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   QUOTA_WINDOWS,
+  calendarSelection,
   countdown,
   formatParisDateTime,
   formatParisDateTimeCompact,
@@ -10,10 +11,12 @@ import {
   formatUtcDayTime,
   historyRangeStart,
   normalizeHistoryRange,
+  normalizePeriod,
   normalizeQuotaWindow,
   normalizeSpendWindow,
   quotaWindowHint,
   quotaWindowLabel,
+  shiftPeriod,
   startOfParisMonth,
   windowBounds,
   zonedParts,
@@ -21,6 +24,50 @@ import {
 } from '~/lib/dates'
 
 describe('Europe/Paris calendar windows', () => {
+  it('closes a finished Paris day at the next local midnight across both clock changes', () => {
+    const spring = windowBounds(new Date('2026-03-30T12:00:00Z'), 'yesterday')
+    expect(spring.from.toISOString()).toBe('2026-03-28T23:00:00.000Z')
+    expect(spring.to.toISOString()).toBe('2026-03-29T22:00:00.000Z')
+    const autumn = windowBounds(new Date('2026-10-30T10:00:00Z'), 'custom', {
+      from: '2026-10-25',
+      to: '2026-10-25',
+    })
+    expect(autumn.to.getTime() - autumn.from.getTime()).toBe(25 * 3600_000)
+  })
+
+  it('uses inclusive calendar days, clips today to now and ignores invalid URL ranges', () => {
+    const now = new Date('2026-11-30T23:12:00Z')
+    expect(calendarSelection(now, '7d')).toEqual({ from: '2026-11-25', to: '2026-12-01' })
+    expect(windowBounds(now, 'today').from.toISOString()).toBe('2026-11-30T23:00:00.000Z')
+    expect(windowBounds(now, 'custom', { from: '2026-11-12', to: '2026-12-01' }).to).toEqual(now)
+    for (const [from, to] of [
+      ['2026-11-31', '2026-12-01'],
+      ['2026-11-12', '2026-11-01'],
+      ['2021-01-01', '2026-12-01'],
+      ['2026-11-10', '2026-12-02'],
+      ['2026-11-01', undefined],
+    ]) {
+      expect(normalizePeriod('custom', { from, to }, now)).toEqual({ range: '1m' })
+    }
+    expect(normalizePeriod('7d', { from: '2026-11-01' }, now)).toEqual({ range: '7d' })
+  })
+
+  it('steps by calendar months or by the selected number of days, never into the future', () => {
+    const now = new Date('2024-03-12T10:00:00Z')
+    expect(calendarSelection(now, 'last-month')).toEqual({ from: '2024-02-01', to: '2024-02-29' })
+    expect(shiftPeriod(now, '1m', {}, -1)).toEqual({ range: 'last-month' })
+    expect(shiftPeriod(now, 'last-month', {}, 1)).toEqual({ range: '1m' })
+    expect(shiftPeriod(now, '1m', {}, 1)).toBeNull()
+    expect(shiftPeriod(now, '7d', {}, -1)).toEqual({
+      range: 'custom',
+      from: '2024-02-28',
+      to: '2024-03-05',
+    })
+    expect(shiftPeriod(now, 'custom', { from: '2024-02-28', to: '2024-03-05' }, 1)).toEqual({
+      range: '7d',
+    })
+  })
+
   it('starts the current month at Paris midnight', () => {
     const now = new Date('2026-11-12T10:00:00Z')
     const start = startOfParisMonth(now, 1)

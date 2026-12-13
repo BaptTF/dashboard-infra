@@ -1,13 +1,8 @@
 import { Link, useRouterState, useSearch } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { normalizeHistoryRange, normalizeQuotaWindow, normalizeSpendWindow } from '~/lib/dates'
+import { normalizePeriod, normalizeQuotaWindow } from '~/lib/dates'
 import { normalizeSpendGrouping, type SpendSource } from '~/lib/spend-view'
 import { cn } from '~/lib/utils'
-
-const defaults = {
-  '/': { window: 'monthly', history: '1m' },
-  '/consommation': { window: '1m', source: 'all', group: 'key' },
-} as const
 
 function normalizeSource(value: unknown): SpendSource {
   return value === 'bifrost' || value === 'leo' || value === 'lea' ? value : 'all'
@@ -24,6 +19,10 @@ export function NavLink({
 }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const search = useSearch({ strict: false }) as Record<string, unknown>
+  const { range, ...dates } = normalizePeriod(
+    pathname === '/' ? search.history : search.window,
+    search,
+  )
   const active = to === '/' ? pathname === '/' : pathname === to || pathname.startsWith(`${to}/`)
   const linkClassName = cn(
     'relative inline-flex items-center justify-center gap-2 text-[12px] font-medium transition-colors min-[360px]:text-[13px] sm:text-sm [&_svg]:hidden [&_svg]:size-4 min-[490px]:[&_svg]:block',
@@ -45,15 +44,14 @@ export function NavLink({
   if (to === '/') {
     const quotaSearch = {
       window: normalizeQuotaWindow(typeof search.window === 'string' ? search.window : undefined),
-      history: normalizeHistoryRange(
-        typeof search.history === 'string' ? search.history : undefined,
-      ),
+      history: range,
+      ...dates,
     }
     return (
       <Link
         to="/"
         // Re-clicking the active tab must not erase its filters.
-        search={active ? quotaSearch : defaults['/']}
+        search={quotaSearch}
         aria-current={active ? 'page' : undefined}
         className={linkClassName}
       >
@@ -71,14 +69,16 @@ export function NavLink({
   }
 
   const spendSearch = {
-    window: normalizeSpendWindow(typeof search.window === 'string' ? search.window : undefined),
+    window: range,
+    ...dates,
+    bucket: search.bucket === 'day' || search.bucket === 'fine' ? search.bucket : undefined,
     source: normalizeSource(search.source),
     group: normalizeSpendGrouping(search.group),
-  }
+  } as const
   return (
     <Link
       to="/consommation"
-      search={active ? spendSearch : defaults['/consommation']}
+      search={spendSearch}
       aria-current={active ? 'page' : undefined}
       className={linkClassName}
     >

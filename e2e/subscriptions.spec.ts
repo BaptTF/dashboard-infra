@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { gotoHydrated } from './utils'
+import { choosePeriod, gotoHydrated, periodTrigger } from './utils'
 
 test('compact subscriptions page keeps weakest link, real quotas and OpenCode weights', async ({
   page,
@@ -103,10 +103,9 @@ test('history controls live in the URL, use aria-pressed and survive a refresh',
   await weekly.click()
   await expect(page).toHaveURL(/window=weekly/)
   await expect(weekly).toHaveAttribute('aria-pressed', 'true')
-  const range = page.getByRole('button', { name: '3 mois', exact: true })
-  await range.click()
+  await choosePeriod(page, '3 mois')
   await expect(page).toHaveURL(/history=3m/)
-  await expect(range).toHaveAttribute('aria-pressed', 'true')
+  await expect(periodTrigger(page)).toContainText('3 mois')
   await page.reload()
   await expect(page.getByRole('heading', { level: 1, name: 'Abonnements' })).toBeVisible()
   await expect(page).toHaveURL(/window=weekly/)
@@ -128,24 +127,22 @@ test('back and forward resynchronise quota window and history range', async ({ p
   await gotoHydrated(page, '/?window=monthly&history=1m')
   const weekly = page.getByRole('button', { name: 'Hebdo', exact: true })
   const monthly = page.getByRole('button', { name: 'Mensuel', exact: true })
-  const rangeMonth = page.getByRole('button', { name: 'Mois en cours', exact: true })
-  const range3m = page.getByRole('button', { name: '3 mois', exact: true })
 
   await weekly.click()
   await expect(weekly).toHaveAttribute('aria-pressed', 'true')
-  await range3m.click()
-  await expect(range3m).toHaveAttribute('aria-pressed', 'true')
+  await choosePeriod(page, '3 mois')
+  await expect(periodTrigger(page)).toContainText('3 mois')
 
   await page.goBack()
   await expect(page).toHaveURL(/window=weekly/)
   await expect(page).toHaveURL(/history=1m/)
   await expect(weekly).toHaveAttribute('aria-pressed', 'true')
-  await expect(rangeMonth).toHaveAttribute('aria-pressed', 'true')
-  await expect(range3m).toHaveAttribute('aria-pressed', 'false')
+  await expect(periodTrigger(page)).toContainText('Mois en cours')
+  await expect(periodTrigger(page)).not.toContainText('3 mois')
 
   await page.goForward()
   await expect(page).toHaveURL(/history=3m/)
-  await expect(range3m).toHaveAttribute('aria-pressed', 'true')
+  await expect(periodTrigger(page)).toContainText('3 mois')
 
   await monthly.click()
   await expect(monthly).toHaveAttribute('aria-pressed', 'true')

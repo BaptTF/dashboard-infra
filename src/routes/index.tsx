@@ -11,29 +11,32 @@ import { ProviderList } from '~/components/subscriptions/provider-card'
 import { QuotaHistoryPanel } from '~/components/subscriptions/quota-history-panel'
 import { SubscriptionSummary } from '~/components/subscriptions/subscription-summary'
 import { Badge } from '~/components/ui/badge'
-import { TimeRangePicker } from '~/components/time-range-picker'
+import { PeriodPicker } from '~/components/period-picker'
 import { UpdateIndicator } from '~/components/update-indicator'
-import { normalizeHistoryRange, normalizeQuotaWindow } from '~/lib/dates'
-import { PERIOD_OPTIONS } from '~/lib/period-options'
+import { normalizePeriod, normalizeQuotaWindow } from '~/lib/dates'
 import { aggregateCollectionStatuses, collectionLevel, groupOverview } from '~/lib/providers'
 import { quotaHistoryQueryOptions, subscriptionOverviewQueryOptions } from '~/lib/queries'
-import type { HistoryRange, QuotaWindow } from '~/lib/types'
+import type { CalendarDates, HistoryRange, QuotaWindow } from '~/lib/types'
 
-interface SubscriptionsSearch {
+interface SubscriptionsSearch extends CalendarDates {
   window: QuotaWindow
   history: HistoryRange
 }
 
 export const Route = createFileRoute('/')({
-  validateSearch: (search: Record<string, unknown>): SubscriptionsSearch => ({
-    window: normalizeQuotaWindow(typeof search.window === 'string' ? search.window : undefined),
-    history: normalizeHistoryRange(typeof search.history === 'string' ? search.history : undefined),
-  }),
-  loaderDeps: ({ search }) => ({ window: search.window, history: search.history }),
+  validateSearch: (search: Record<string, unknown>): SubscriptionsSearch => {
+    const { range, ...dates } = normalizePeriod(search.history, search)
+    return {
+      window: normalizeQuotaWindow(typeof search.window === 'string' ? search.window : undefined),
+      history: range,
+      ...dates,
+    }
+  },
+  loaderDeps: ({ search }) => search,
   loader: async ({ context, deps }) => {
     const requests = [
       context.queryClient.prefetchQuery(subscriptionOverviewQueryOptions()),
-      context.queryClient.prefetchQuery(quotaHistoryQueryOptions(deps.window, deps.history)),
+      context.queryClient.prefetchQuery(quotaHistoryQueryOptions(deps.window, deps.history, deps)),
     ]
     // SSR waits so the page is usable without JavaScript. A browser navigation
     // only starts the prefetch: URL, active filter and scroll stay immediate.
@@ -48,7 +51,7 @@ export const Route = createFileRoute('/')({
 function SubscriptionsPage() {
   const search = Route.useSearch()
   const overviewQuery = useQuery(subscriptionOverviewQueryOptions())
-  const historyQuery = useQuery(quotaHistoryQueryOptions(search.window, search.history))
+  const historyQuery = useQuery(quotaHistoryQueryOptions(search.window, search.history, search))
 
   const overview = overviewQuery.data
   const globalCollection = overview ? aggregateCollectionStatuses(overview.collection) : null
@@ -87,12 +90,7 @@ function SubscriptionsPage() {
       }
       actions={
         <>
-          <TimeRangePicker
-            param="history"
-            value={search.history}
-            options={PERIOD_OPTIONS}
-            label="Période calendaire"
-          />
+          <PeriodPicker param="history" value={search.history} reference={overview?.fetchedAt} />
           <UpdateIndicator active={overviewQuery.isFetching || historyQuery.isFetching} />
         </>
       }
