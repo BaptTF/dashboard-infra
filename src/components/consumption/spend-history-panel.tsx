@@ -176,7 +176,7 @@ export function SpendHistoryPanel({
         <div>
           <Chart
             series={chartSeries}
-            unit="tokens"
+            unit={data.unit}
             ariaLabel={`Tokens Bifrost ${scope ? `pour ${scope} ` : ''}par ${unitLabel}, barres empilées par ${noun}, pour ${windowLabel}`}
             description={`Tokens en entrée et en sortie par ${unitLabel}, regroupés par ${noun}. ${detailLabel}.`}
             height={300}

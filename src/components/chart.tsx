@@ -158,12 +158,12 @@ function RankedLegend({
       </ul>
       <div
         aria-live="polite"
-        className="tnum text-muted-foreground mt-1 flex justify-between border-t pt-2 text-xs"
+        className="tnum text-muted-foreground mt-1 flex flex-wrap justify-between gap-x-2 border-t pt-2 text-xs"
       >
         <span>
           {visible.length === entries.length
-            ? `Total courbe : ${formatTokensExact(total)}`
-            : `Visible : ${formatTokens(subtotal)} sur ${formatTokens(total)}`}
+            ? `Total courbe : ${formatTokensExact(total)} tokens`
+            : `Visible : ${formatTokens(subtotal)} sur ${formatTokens(total)} tokens`}
         </span>
         <span>
           {visible.length}/{entries.length} séries
@@ -430,6 +430,12 @@ export function Chart({
     // Registered before the tooltip handler so the formatter sees this move.
     instance.getZr().on('mousemove', onPointer)
 
+    const tooltipTotal = (total: number) => {
+      if (total <= 0) return ''
+      const value = unit === 'tokens' ? `${formatTokens(total)} tokens` : formatPercent(total)
+      return `<div style="display:flex;justify-content:space-between;gap:12px;margin-top:6px;padding-top:4px;border-top:1px solid ${escapeHtml(colors.grid)}"><span>Total</span><strong style="font-variant-numeric:tabular-nums">${escapeHtml(value)}</strong></div>`
+    }
+
     const option = {
       animation: !reducedMotion,
       animationDuration: 260,
@@ -561,11 +567,7 @@ export function Chart({
               })
               .join('')
             const hitTotal = hit.parts.reduce((sum, part) => sum + part.y, 0)
-            const hitTotalRow =
-              hitTotal > 0
-                ? `<div style="display:flex;justify-content:space-between;gap:12px;margin-top:6px;padding-top:4px;border-top:1px solid ${escapeHtml(colors.grid)}"><span>Total</span><strong style="font-variant-numeric:tabular-nums">${escapeHtml(formatValue(hitTotal, unit))}</strong></div>`
-                : ''
-            return `<div><div style="color:${escapeHtml(colors.muted)};font-size:10px;margin-bottom:4px">${escapeHtml(date)}</div>${hitRows}${hitTotalRow}</div>`
+            return `<div><div style="color:${escapeHtml(colors.muted)};font-size:10px;margin-bottom:4px">${escapeHtml(date)}</div>${hitRows}${tooltipTotal(hitTotal)}</div>`
           }
           const total =
             variant === 'bar'
@@ -576,11 +578,7 @@ export function Chart({
                   return Number.isFinite(amount) ? sum + amount : sum
                 }, 0)
               : 0
-          const totalRow =
-            variant === 'bar' && total > 0
-              ? `<div style="display:flex;justify-content:space-between;gap:12px;margin-top:6px;padding-top:4px;border-top:1px solid ${escapeHtml(colors.grid)}"><span>Total</span><strong style="font-variant-numeric:tabular-nums">${escapeHtml(formatValue(total, unit))}</strong></div>`
-              : ''
-          return `<div><div style="color:${escapeHtml(colors.muted)};font-size:10px;margin-bottom:4px">${escapeHtml(date)}</div>${rows}${totalRow}</div>`
+          return `<div><div style="color:${escapeHtml(colors.muted)};font-size:10px;margin-bottom:4px">${escapeHtml(date)}</div>${rows}${tooltipTotal(total)}</div>`
         },
       },
       dataZoom: [

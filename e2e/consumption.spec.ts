@@ -2,9 +2,35 @@ import { expect, test } from '@playwright/test'
 import { choosePeriod, gotoHydrated, periodTrigger } from './utils'
 
 function parseTokens(text: string | null): number {
-  const value = (text ?? '').replace('Total courbe :', '').replace(/\s/g, '')
+  const value = (text ?? '')
+    .replace('Total courbe :', '')
+    .replace(/ tokens$/, '')
+    .replace(/\s/g, '')
   return value ? Number(value) : Number.NaN
 }
+
+test('an unversioned consumption request reloads the tab instead of serving tokens as dollars', async ({
+  page,
+}) => {
+  await gotoHydrated(page, '/consommation?window=1m&source=bifrost&group=model&bucket=day')
+  const current = page.url()
+  await page.route('**/_serverFn/**', (route) => {
+    const url = new URL(route.request().url())
+    const payload = url.searchParams.get('payload')
+    if (payload) url.searchParams.set('payload', payload.replace('"unit"', '"legacy"'))
+    return route.continue({ url: url.href })
+  })
+
+  await Promise.all([
+    page.waitForEvent('domcontentloaded', { timeout: 10000 }),
+    page.getByRole('button', { name: 'Actualiser les données' }).click(),
+  ])
+  await page.unroute('**/_serverFn/**')
+  await expect(page.locator('html')).toHaveAttribute('data-hydrated', 'true')
+  await expect(page).toHaveURL(current)
+  await expect(page.getByRole('heading', { name: 'Tokens dans le temps' })).toBeVisible()
+  await expect(page.locator('main')).not.toContainText(/[$€]/)
+})
 
 test('only the AI invoice breakdown shows money, independent of traffic and grouping', async ({
   page,
@@ -121,6 +147,7 @@ test('the accessible token table contains every point and sums to the curve tota
   await gotoHydrated(page, '/consommation?window=1m&source=all')
   const totalLabel = page.getByText(/Total courbe :/).first()
   await expect(totalLabel).toBeVisible()
+  await expect(totalLabel).toHaveText(/[\d\s]+ tokens$/)
   const total = parseTokens(await totalLabel.textContent())
   expect(Number.isFinite(total)).toBe(true)
 

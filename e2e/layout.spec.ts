@@ -167,6 +167,7 @@ test('token history shows fine UTC buckets in the tooltip and table', async ({
     if (!tooltip) return
     await expect(tooltip).toBeVisible()
     await expect(tooltip).not.toContainText(/[$€]/)
+    await expect(tooltip).toContainText('tokens')
     const firstLine = (await tooltip.innerText()).split('\n')[0]?.trim() ?? ''
     // Fine UTC bucket: date and time, never the Paris offset.
     expect(firstLine).toMatch(/^\d{1,2}\s+\S+\s+\d{4},?\s+\d{2}:\d{2}$/)

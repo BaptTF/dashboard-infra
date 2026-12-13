@@ -106,6 +106,7 @@ export async function fetchSpendReport(
   const { range: id } = normalizePeriod(rawWindow, dates, now)
   const plan = spendHistoryPlan(id, now, dates)
   const history: SpendHistory = {
+    unit: 'tokens',
     configured: config.configured,
     mockMode: config.mockMode,
     from: plan.from.toISOString(),

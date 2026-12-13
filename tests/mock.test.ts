@@ -316,6 +316,7 @@ describe('report and history share the same Bifrost token counters', () => {
     })
     const report = await fetchSpendReport(client, config, '1m', now)
     expect(report.error).toBeUndefined()
+    expect(report.history.unit).toBe('tokens')
     expect(queries.join(' ')).not.toMatch(/bifrost_cost|hermes_window_cost/)
     expect(JSON.stringify(report)).not.toMatch(/"cost(?:Usd)?":/)
     expect(report.leo.length).toBeGreaterThan(0)

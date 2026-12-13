@@ -217,6 +217,7 @@ export interface SpendProviderSlice {
 }
 
 export interface SpendHistory {
+  unit: 'tokens'
   configured: boolean
   mockMode: boolean
   from: string

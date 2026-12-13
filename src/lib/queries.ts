@@ -30,8 +30,14 @@ export const consumptionReportQueryOptions = (
   { from, to }: CalendarDates = {},
 ) =>
   queryOptions({
-    queryKey: ['consumption', 'report', window, from, to],
-    queryFn: () => getConsumptionReport({ data: { window, from, to } }),
+    queryKey: ['consumption', 'report', 'tokens', window, from, to],
+    queryFn: async () => {
+      const report = await getConsumptionReport({ data: { unit: 'tokens', window, from, to } })
+      if (report.history.unit !== 'tokens') {
+        throw new Error('L’unité du relevé a changé. Rechargez la page pour afficher les tokens.')
+      }
+      return report
+    },
     staleTime: 30_000,
     placeholderData: keepPreviousData,
   })
